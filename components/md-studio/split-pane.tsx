@@ -41,18 +41,23 @@ export function SplitPane({
     document.body.style.userSelect = 'none';
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     return () => {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
   }, [dragging, onPointerMove, onPointerUp]);
 
   if (previewOnly) {
     return (
-      <div ref={containerRef} className="flex h-full min-h-0 w-full flex-1">
-        <div className="min-w-0 flex-1">{right}</div>
+      <div
+        ref={containerRef}
+        className="flex h-full min-h-0 w-full flex-1 overflow-hidden"
+      >
+        <div className="min-w-0 flex-1 overflow-hidden">{right}</div>
       </div>
     );
   }
@@ -71,13 +76,21 @@ export function SplitPane({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize editor and preview panes"
+        aria-valuemin={28}
+        aria-valuemax={75}
         aria-valuenow={Math.round(ratio * 100)}
         tabIndex={0}
         onPointerDown={() => setDragging(true)}
         onDoubleClick={() => onRatioChange(0.5)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') onRatioChange(ratio - 0.03);
-          if (e.key === 'ArrowRight') onRatioChange(ratio + 0.03);
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            onRatioChange(Math.max(0.28, ratio - 0.03));
+          }
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            onRatioChange(Math.min(0.75, ratio + 0.03));
+          }
         }}
         className="group relative z-20 flex w-[1px] shrink-0 cursor-col-resize items-center justify-center bg-[var(--border-hairline)] focus-visible:outline-none"
       >

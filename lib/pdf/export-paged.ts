@@ -21,7 +21,19 @@ export interface ExportPdfOptions {
 }
 
 function escapeCssString(text: string): string {
-  return text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ');
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r?\n/g, ' ')
+    .replace(/<\//g, '<\\/');
+}
+
+function escapeHtmlAttr(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function getFormattedDate(): string {
@@ -122,10 +134,10 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
       .map((el) => {
         if (el.tagName === 'LINK') {
           const href = (el as HTMLLinkElement).href;
-          return href ? `<link rel="stylesheet" href="${href}" />` : '';
+          return href ? `<link rel="stylesheet" href="${escapeHtmlAttr(href)}" />` : '';
         }
-        const cssText = el.textContent || '';
-        // Skip dark mode body overrides inside print frame
+        const cssText = (el.textContent || '').replace(/<\/style/gi, '<\\/style');
+        // Skip dark mode body grain override inside print frame
         if (cssText.includes('.platen-grain') && cssText.length < 300) return '';
         return `<style>${cssText}</style>`;
       })
@@ -153,6 +165,7 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
       padding: 0 !important;
       background: #FFFFFF !important;
       color: #161615 !important;
+      overflow: visible !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -178,10 +191,10 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
     iframe.id = 'platen-print-frame';
     iframe.setAttribute('aria-hidden', 'true');
     iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
+    iframe.style.left = '-9999px';
+    iframe.style.top = '0';
+    iframe.style.width = '1px';
+    iframe.style.height = '1px';
     iframe.style.border = '0';
     iframe.style.opacity = '0';
     iframe.style.pointerEvents = 'none';
@@ -201,9 +214,11 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
 
     let printed = false;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cleanup = () => {
       if (fallbackTimer) clearTimeout(fallbackTimer);
+      if (cleanupTimer) clearTimeout(cleanupTimer);
       iframe.remove();
     };
 
@@ -212,8 +227,12 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
       printed = true;
       if (fallbackTimer) clearTimeout(fallbackTimer);
       try {
-        if (iframe.contentDocument?.fonts?.ready) {
-          await iframe.contentDocument.fonts.ready;
+        const fontsReady = iframe.contentDocument?.fonts?.ready;
+        if (fontsReady) {
+          await Promise.race([
+            fontsReady,
+            new Promise((r) => setTimeout(r, 2500)),
+          ]);
         }
       } catch {
         // Ignore font wait failure
@@ -226,7 +245,8 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
       } catch {
         // Browser may block print in headless environments
       } finally {
-        setTimeout(cleanup, 3000);
+        // Keep iframe mounted long enough for async Save-as-PDF dialogs
+        cleanupTimer = setTimeout(cleanup, 60_000);
         resolve();
       }
     };

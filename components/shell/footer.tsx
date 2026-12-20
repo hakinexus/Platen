@@ -14,7 +14,10 @@ export function StatusFooter() {
         <span aria-hidden="true" className="hidden sm:inline">
           ·
         </span>
-        <span>0 cookies · 0 ads · 0 tracking</span>
+        <span>
+          0 cookies · 0 ads
+          <span className="hidden min-[400px]:inline"> · 0 tracking</span>
+        </span>
         <span aria-hidden="true">·</span>
         <button
           type="button"

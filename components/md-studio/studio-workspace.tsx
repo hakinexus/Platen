@@ -121,6 +121,10 @@ export function StudioWorkspace() {
     const onDragLeave = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
+      if (!e.relatedTarget) {
+        resetDrag();
+        return;
+      }
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
       if (dragDepthRef.current === 0) resetDrag();
     };
@@ -140,12 +144,14 @@ export function StudioWorkspace() {
     window.addEventListener('dragleave', onDragLeave);
     window.addEventListener('drop', onDrop);
     window.addEventListener('dragend', resetDrag);
+    window.addEventListener('blur', resetDrag);
     return () => {
       window.removeEventListener('dragenter', onDragEnter);
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
       window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('blur', resetDrag);
     };
   }, [readMarkdownFile]);
 

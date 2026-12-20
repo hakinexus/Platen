@@ -79,8 +79,10 @@ export function MarkdownEditor({
 
   const setTypesetTheme = usePlatenStore((s) => s.setTypesetTheme);
 
-  onChangeRef.current = onChange;
-  onScrollRatioRef.current = onScrollRatio;
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    onScrollRatioRef.current = onScrollRatio;
+  }, [onChange, onScrollRatio]);
 
   const words = countWords(value);
   const readTime = estimateReadingTime(words);
@@ -93,13 +95,20 @@ export function MarkdownEditor({
 
   useEffect(() => {
     if (!samplesOpen) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       if (samplesRef.current && !samplesRef.current.contains(e.target as Node)) {
         setSamplesOpen(false);
       }
     };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSamplesOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [samplesOpen]);
 
   const handleClear = () => {
@@ -132,10 +141,13 @@ export function MarkdownEditor({
           const coords = update.view.coordsAtPos(sel.from);
           const hostRect = hostRef.current?.getBoundingClientRect();
           if (coords && hostRect) {
-            const top = Math.max(8, coords.top - hostRect.top - 42);
+            const aboveOffset = coords.top - hostRect.top;
+            const rawTop =
+              aboveOffset < 50 ? coords.bottom - hostRect.top + 8 : aboveOffset - 42;
+            const top = Math.max(8, Math.min(rawTop, Math.max(8, hostRect.height - 44)));
             const left = Math.max(
               8,
-              Math.min(coords.left - hostRect.left, hostRect.width - 184)
+              Math.min(coords.left - hostRect.left, Math.max(8, hostRect.width - 184))
             );
             setBubble({ top, left });
             return;
@@ -190,7 +202,7 @@ export function MarkdownEditor({
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || view.composing) return;
     const current = view.state.doc.toString();
     if (value !== current) {
       view.dispatch({

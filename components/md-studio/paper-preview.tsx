@@ -50,6 +50,7 @@ interface PaperPreviewProps {
 }
 
 const ZOOM_STEPS: ZoomPreset[] = ['75', '100', '125'];
+let mermaidRenderCounter = 0;
 
 function formatDateStamp(): string {
   return new Date().toLocaleDateString('en-US', {
@@ -64,7 +65,8 @@ function unescapeTitle(raw: string): string {
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"');
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
 }
 
 /**
@@ -94,27 +96,31 @@ function paginateMeasuredNodes(
     };
   });
 
-  const pages: string[][] = [];
+  const pages: string[] = [];
   let current: string[] = [];
   let used = 0;
+  let prevMarginBottom = 0;
 
   const flush = () => {
     if (current.length > 0) {
-      pages.push(current);
+      pages.push(current.join(''));
       current = [];
       used = 0;
+      prevMarginBottom = 0;
     }
   };
 
   for (let i = 0; i < heights.length; i++) {
     const item = heights[i];
-    const effectiveMt = current.length === 0 ? 0 : item.marginTop;
-    const needed = effectiveMt + item.height;
+    const effectiveGap =
+      current.length === 0 ? 0 : Math.max(prevMarginBottom, item.marginTop);
+    const needed = effectiveGap + item.height;
 
     // Keep-with-next rule for headings so headings never dangle at page bottom
     if (item.isHeading && i + 1 < heights.length && current.length > 0) {
       const next = heights[i + 1];
-      const combined = needed + item.marginBottom + next.height;
+      const combined =
+        needed + Math.max(item.marginBottom, next.marginTop) + next.height;
       if (used + combined > contentHeightPx && next.height < contentHeightPx * 0.65) {
         flush();
       }
@@ -123,9 +129,16 @@ function paginateMeasuredNodes(
     // Split oversized multi-item lists across pages gracefully
     if (item.isList && used + needed > contentHeightPx && item.el.children.length > 1) {
       const listTag = item.el.tagName.toLowerCase();
-      const listClass = item.el.className;
+      const escapedListClass = item.el.className
+        ? item.el.className.replace(/"/g, '&quot;')
+        : '';
+      const classAttr = escapedListClass ? ` class="${escapedListClass}"` : '';
       const listItems = Array.from(item.el.children) as HTMLElement[];
       let chunk: string[] = [];
+
+      if (current.length > 0) {
+        used += effectiveGap;
+      }
 
       for (const li of listItems) {
         const liRect = li.getBoundingClientRect();
@@ -133,9 +146,7 @@ function paginateMeasuredNodes(
         const liH = liRect.height + (parseFloat(liStyle.marginBottom) || 0);
 
         if (chunk.length > 0 && used + liH > contentHeightPx) {
-          current.push(
-            `<${listTag}${listClass ? ` class="${listClass}"` : ''}>${chunk.join('')}</${listTag}>`
-          );
+          current.push(`<${listTag}${classAttr}>${chunk.join('')}</${listTag}>`);
           flush();
           chunk = [];
         }
@@ -144,10 +155,8 @@ function paginateMeasuredNodes(
       }
 
       if (chunk.length > 0) {
-        current.push(
-          `<${listTag}${listClass ? ` class="${listClass}"` : ''}>${chunk.join('')}</${listTag}>`
-        );
-        used += item.marginBottom * 0.5;
+        current.push(`<${listTag}${classAttr}>${chunk.join('')}</${listTag}>`);
+        prevMarginBottom = item.marginBottom;
       }
       continue;
     }
@@ -156,11 +165,10 @@ function paginateMeasuredNodes(
       flush();
     }
 
+    const gap = current.length === 0 ? 0 : Math.max(prevMarginBottom, item.marginTop);
     current.push(item.el.outerHTML);
-    used +=
-      (current.length === 1 ? 0 : item.marginTop) +
-      item.height +
-      item.marginBottom * 0.5;
+    used += gap + item.height;
+    prevMarginBottom = item.marginBottom;
   }
 
   flush();
@@ -209,12 +217,16 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
       setDateStamp(formatDateStamp());
     }, []);
 
-    useImperativeHandle(ref, () => ({
-      getPrintableData: () => ({
-        html: lastRenderedHtmlRef.current || compiledHtml,
-        title: unescapeTitle(docTitle || filename),
+    useImperativeHandle(
+      ref,
+      () => ({
+        getPrintableData: () => ({
+          html: lastRenderedHtmlRef.current || compiledHtml,
+          title: unescapeTitle(docTitle || filename),
+        }),
       }),
-    }));
+      [compiledHtml, docTitle, filename]
+    );
 
     // Track viewport width for crisp "Fit" zoom scaling
     useEffect(() => {
@@ -235,13 +247,17 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
           const result = await compileMarkdown(markdown);
           if (cancelled) return;
           let finalHtml = result.html;
+          const fallbackTitle = filename.replace(/\.(md|markdown|txt)$/i, '');
           setDocTitle(
-            result.title || filename.replace(/\.(md|markdown)$/i, '')
+            result.title && result.title !== 'Untitled Document'
+              ? result.title
+              : fallbackTitle || 'Untitled Document'
           );
 
           if (result.hasMermaid && typeof window !== 'undefined') {
             try {
               const mermaidModule = await import('mermaid');
+              if (cancelled) return;
               const mermaid = mermaidModule.default;
               mermaid.initialize({
                 startOnLoad: false,
@@ -253,11 +269,11 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
               const wrapper = document.createElement('div');
               wrapper.innerHTML = finalHtml;
               const nodes = wrapper.querySelectorAll<HTMLElement>('.platen-mermaid');
-              let idx = 0;
               for (const node of Array.from(nodes)) {
+                if (cancelled) return;
                 const source = node.getAttribute('data-mermaid-source') || '';
                 if (!source) continue;
-                const id = `platen-mmd-${Date.now()}-${idx++}`;
+                const id = `platen-mmd-${++mermaidRenderCounter}`;
                 try {
                   const { svg } = await mermaid.render(id, source);
                   node.innerHTML = svg;
@@ -293,7 +309,9 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
       if (!container) return;
 
       let raf = 0;
+      let disposed = false;
       const runPagination = () => {
+        if (disposed) return;
         const nextPages = paginateMeasuredNodes(container, contentHeightPx);
         setPages(nextPages);
         setActivePage((p) => Math.min(Math.max(1, p), nextPages.length));
@@ -303,11 +321,16 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
       const fontsReady = document.fonts?.ready;
       if (fontsReady) {
         fontsReady.then(() => {
-          raf = requestAnimationFrame(runPagination);
+          if (!disposed) {
+            raf = requestAnimationFrame(runPagination);
+          }
         });
       }
 
-      return () => cancelAnimationFrame(raf);
+      return () => {
+        disposed = true;
+        cancelAnimationFrame(raf);
+      };
     }, [compiledHtml, theme, paperSize, marginPreset, contentHeightPx]);
 
     // Optional subtle scroll sync from editor
@@ -339,15 +362,22 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
     const jumpToPage = (pageNum: number) => {
       const clamped = Math.min(pages.length, Math.max(1, pageNum));
       setActivePage(clamped);
+      const viewport = viewportRef.current;
       const sheet = sheetRefs.current[clamped - 1];
-      if (sheet) {
-        sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (viewport && sheet) {
+        const targetTop =
+          sheet.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top +
+          viewport.scrollTop -
+          24;
+        viewport.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
       }
     };
 
     const computedScale = useMemo(() => {
       if (zoom !== 'fit') return Number(zoom) / 100;
-      const horizontalPadding = spreadMode && pages.length > 1 ? 80 : 40;
+      const horizontalPadding =
+        spreadMode && pages.length > 1 ? 80 : viewportWidth < 500 ? 28 : 40;
       const targetWidth =
         spreadMode && pages.length > 1
           ? paper.widthPx * 2 + 24
@@ -556,7 +586,7 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
                       </div>
                     ) : (
                       <article
-                        className="platen-doc platen-paper-content"
+                        className="platen-doc platen-paper-content platen-scroll"
                         style={{ width: '100%', maxHeight: contentHeightPx + 6, overflow: 'auto' }}
                         dangerouslySetInnerHTML={{ __html: pageHtml }}
                       />

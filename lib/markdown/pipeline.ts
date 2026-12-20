@@ -24,8 +24,9 @@ const CALLOUT_LABELS: Record<string, string> = {
 };
 
 function parseFrontmatter(markdown: string): { meta: Record<string, string>; body: string } {
-  const match = markdown.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/);
-  if (!match) return { meta: {}, body: markdown };
+  const normalized = markdown.replace(/^\uFEFF/, '');
+  const match = normalized.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/);
+  if (!match) return { meta: {}, body: normalized };
 
   const meta: Record<string, string> = {};
   const lines = match[1].split(/\r?\n/);
@@ -40,16 +41,31 @@ function parseFrontmatter(markdown: string): { meta: Record<string, string>; bod
       if (key && val) meta[key] = val;
     }
   }
-  return { meta, body: markdown.slice(match[0].length) };
+  return { meta, body: normalized.slice(match[0].length) };
 }
 
 function extractFirstHeading(markdown: string): string {
-  const match = markdown.match(/^#\s+(.+)$/m);
+  const withoutFences = markdown.replace(/```[\s\S]*?```/g, '');
+  const match = withoutFences.match(/^#\s+(.+)$/m);
   if (!match) return '';
   return match[1]
     .replace(/[*_`~]/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .trim();
+}
+
+function sanitizeUrl(raw: unknown, allowDataImage = false): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(#|\/|\.\.?\/)/.test(trimmed)) return trimmed;
+  if (allowDataImage && /^data:image\/(png|jpe?g|gif|webp|avif);base64,/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^(https?:|mailto:|tel:)/i.test(trimmed)) return trimmed;
+  // Block javascript:, vbscript:, data:text/html, and other unsafe schemes
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null;
+  return trimmed;
 }
 
 interface HastNode {
@@ -127,7 +143,7 @@ function transformAlertCalloutsAndCode() {
             const langClass = classNames.find((c) => c.startsWith('language-'));
             const lang = langClass ? langClass.replace(/^language-/, '') : '';
 
-            if (lang === 'mermaid') {
+            if (lang.toLowerCase() === 'mermaid') {
               const rawSource = textContent(codeEl).trim();
               node.children[i] = {
                 type: 'element',
@@ -157,6 +173,29 @@ function transformAlertCalloutsAndCode() {
           }
         }
 
+        // Sanitize link href and image src attributes
+        if (child.type === 'element' && child.properties) {
+          if (child.tagName === 'a' && 'href' in child.properties) {
+            const safeHref = sanitizeUrl(child.properties.href, false);
+            if (safeHref) {
+              child.properties.href = safeHref;
+              if (/^https?:/i.test(safeHref)) {
+                child.properties.target = '_blank';
+                child.properties.rel = 'noopener noreferrer';
+              }
+            } else {
+              delete child.properties.href;
+            }
+          } else if (child.tagName === 'img' && 'src' in child.properties) {
+            const safeSrc = sanitizeUrl(child.properties.src, true);
+            if (safeSrc) {
+              child.properties.src = safeSrc;
+            } else {
+              delete child.properties.src;
+            }
+          }
+        }
+
         walk(child);
       }
     };
@@ -170,7 +209,8 @@ function escapeHtml(str: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export async function compileMarkdown(markdown: string): Promise<CompiledMarkdown> {
@@ -185,7 +225,7 @@ export async function compileMarkdown(markdown: string): Promise<CompiledMarkdow
     .use(remarkMath)
     .use(remarkRehype, { allowDangerousHtml: false })
     .use(transformAlertCalloutsAndCode)
-    .use(rehypeKatex, { throwOnError: false, strict: false })
+    .use(rehypeKatex, { strict: false })
     .use(rehypeHighlight, {
       detect: false,
       ignoreMissing: true,

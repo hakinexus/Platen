@@ -10,7 +10,11 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
-import { loadPdfJs } from '@/lib/compress/pdfjs-loader';
+import {
+  loadPdfJs,
+  safeCancelRenderTask,
+  safeDestroyPdf,
+} from '@/lib/compress/pdfjs-loader';
 import { formatBytes, formatDelta } from '@/lib/utils';
 
 interface SplitLoupeProps {
@@ -37,8 +41,16 @@ export function SplitLoupe({
   const containerRef = useRef<HTMLDivElement>(null);
   const originalCanvasRef = useRef<HTMLCanvasElement>(null);
   const compressedCanvasRef = useRef<HTMLCanvasElement>(null);
-  const origDocRef = useRef<{ key: Uint8Array; doc: PDFDocumentProxy } | null>(null);
-  const compDocRef = useRef<{ key: Uint8Array; doc: PDFDocumentProxy } | null>(null);
+  const origDocRef = useRef<{
+    key: Uint8Array;
+    doc: PDFDocumentProxy;
+    destroy?: () => unknown;
+  } | null>(null);
+  const compDocRef = useRef<{
+    key: Uint8Array;
+    doc: PDFDocumentProxy;
+    destroy?: () => unknown;
+  } | null>(null);
   const origTaskRef = useRef<RenderTask | null>(null);
   const compTaskRef = useRef<RenderTask | null>(null);
 
@@ -47,20 +59,33 @@ export function SplitLoupe({
   const [pageNumber, setPageNumber] = useState(1);
   const [zoom2x, setZoom2x] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [hasRendered, setHasRendered] = useState(false);
   const [renderError, setRenderError] = useState(false);
 
   const safePageCount = Math.max(1, pageCount);
+  const displayPage = Math.min(pageNumber, safePageCount);
 
   useEffect(() => {
     setPageNumber(1);
+    setRenderError(false);
   }, [originalBytes]);
 
   useEffect(() => {
+    const origTask = origTaskRef;
+    const compTask = compTaskRef;
+    const origDoc = origDocRef;
+    const compDoc = compDocRef;
     return () => {
-      origTaskRef.current?.cancel();
-      compTaskRef.current?.cancel();
-      void origDocRef.current?.doc.destroy();
-      void compDocRef.current?.doc.destroy();
+      safeCancelRenderTask(origTask.current);
+      safeCancelRenderTask(compTask.current);
+      const origEntry = origDoc.current;
+      const compEntry = compDoc.current;
+      safeDestroyPdf(origEntry?.destroy ? origEntry : origEntry?.doc);
+      if (compEntry && compEntry.doc !== origEntry?.doc) {
+        safeDestroyPdf(compEntry.destroy ? compEntry : compEntry.doc);
+      }
+      origDoc.current = null;
+      compDoc.current = null;
     };
   }, []);
 
@@ -69,32 +94,41 @@ export function SplitLoupe({
 
     const getDoc = async (
       bytes: Uint8Array,
-      cacheRef: React.MutableRefObject<{ key: Uint8Array; doc: PDFDocumentProxy } | null>
+      cacheRef: React.RefObject<{
+        key: Uint8Array;
+        doc: PDFDocumentProxy;
+        destroy?: () => unknown;
+      } | null>
     ): Promise<PDFDocumentProxy> => {
       if (cacheRef.current && cacheRef.current.key === bytes) {
         return cacheRef.current.doc;
       }
       if (cacheRef.current) {
-        void cacheRef.current.doc.destroy();
+        safeDestroyPdf(cacheRef.current.destroy ? cacheRef.current : cacheRef.current.doc);
         cacheRef.current = null;
       }
       const pdfjs = await loadPdfJs();
-      const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
+      const loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+      const doc = await loadingTask.promise;
+      const destroyFn =
+        typeof loadingTask.destroy === 'function'
+          ? () => loadingTask.destroy()
+          : undefined;
       if (cancelled) {
-        void doc.destroy();
+        safeDestroyPdf(destroyFn ? { destroy: destroyFn } : doc);
         throw new Error('cancelled');
       }
-      cacheRef.current = { key: bytes, doc };
+      cacheRef.current = { key: bytes, doc, destroy: destroyFn };
       return doc;
     };
 
     const renderPageToCanvas = async (
       doc: PDFDocumentProxy,
       canvas: HTMLCanvasElement,
-      taskRef: React.MutableRefObject<RenderTask | null>
+      taskRef: React.RefObject<RenderTask | null>
     ) => {
-      taskRef.current?.cancel();
-      const clampedPage = Math.min(Math.max(1, pageNumber), doc.numPages);
+      safeCancelRenderTask(taskRef.current);
+      const clampedPage = Math.min(Math.max(1, displayPage), doc.numPages);
       const page = await doc.getPage(clampedPage);
 
       const baseViewport = page.getViewport({ scale: 1 });
@@ -145,6 +179,7 @@ export function SplitLoupe({
             ? origDoc
             : await getDoc(rightBytes, compDocRef);
         await renderPageToCanvas(compDoc, compCanvas, compTaskRef);
+        if (!cancelled) setHasRendered(true);
       } catch (err) {
         const name = err instanceof Error ? err.name : '';
         const msg = err instanceof Error ? err.message : '';
@@ -159,10 +194,10 @@ export function SplitLoupe({
     void renderBoth();
     return () => {
       cancelled = true;
-      origTaskRef.current?.cancel();
-      compTaskRef.current?.cancel();
+      safeCancelRenderTask(origTaskRef.current);
+      safeCancelRenderTask(compTaskRef.current);
     };
-  }, [originalBytes, compressedBytes, pageNumber, zoom2x]);
+  }, [originalBytes, compressedBytes, displayPage, zoom2x]);
 
   const updateFromClientX = useCallback((clientX: number) => {
     const el = containerRef.current;
@@ -215,15 +250,16 @@ export function SplitLoupe({
           ref={containerRef}
           data-testid="split-loupe"
           onPointerDown={(e) => {
+            if (zoom2x) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             updateFromClientX(e.clientX);
             setDragging(true);
           }}
           onPointerMove={(e) => {
-            if (dragging) updateFromClientX(e.clientX);
+            if (!zoom2x && dragging) updateFromClientX(e.clientX);
           }}
           onPointerUp={(e) => {
-            if (dragging) {
+            if (!zoom2x && dragging) {
               try {
                 e.currentTarget.releasePointerCapture(e.pointerId);
               } catch {
@@ -233,12 +269,14 @@ export function SplitLoupe({
             }
           }}
           onPointerCancel={() => setDragging(false)}
-          className="relative select-none overflow-hidden rounded-[2px] border border-[var(--border-hairline)] bg-white"
+          className={`relative select-none overflow-hidden rounded-[2px] border border-[var(--border-hairline)] bg-white ${
+            hasRendered ? '' : 'min-h-[240px]'
+          }`}
           style={{
             width: zoom2x ? '155%' : '100%',
             boxShadow: 'var(--paper-shadow)',
-            touchAction: 'none',
-            cursor: 'ew-resize',
+            touchAction: zoom2x ? 'pan-x pan-y' : 'none',
+            cursor: zoom2x ? 'default' : 'ew-resize',
           }}
         >
           {/* Right (bottom layer): Compressed PDF */}
@@ -280,14 +318,57 @@ export function SplitLoupe({
             aria-valuemax={96}
             aria-valuenow={Math.round(splitPct)}
             tabIndex={0}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              updateFromClientX(e.clientX);
+              setDragging(true);
+            }}
+            onPointerMove={(e) => {
+              if (dragging) {
+                e.stopPropagation();
+                updateFromClientX(e.clientX);
+              }
+            }}
+            onPointerUp={(e) => {
+              if (dragging) {
+                e.stopPropagation();
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore if already released
+                }
+                setDragging(false);
+              }
+            }}
+            onPointerCancel={() => setDragging(false)}
             onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') setSplitPct((p) => Math.max(4, p - 4));
-              if (e.key === 'ArrowRight') setSplitPct((p) => Math.min(96, p + 4));
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                setSplitPct((p) => Math.max(4, p - 4));
+              }
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                setSplitPct((p) => Math.min(96, p + 4));
+              }
+              if (e.key === 'Home') {
+                e.preventDefault();
+                setSplitPct(4);
+              }
+              if (e.key === 'End') {
+                e.preventDefault();
+                setSplitPct(96);
+              }
             }}
             className="absolute inset-y-0 z-20 w-[1px] bg-[var(--accent-vermilion)]"
             style={{ left: `${splitPct}%` }}
           >
-            <span className="absolute left-1/2 top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--accent-vermilion)] bg-[var(--bg-elevated)] text-[var(--accent-vermilion)] shadow-lg sm:h-8 sm:w-8">
+            {/* Wide touch target so dragging stays effortless during 2× pan inspection */}
+            <span
+              className="absolute inset-y-0 left-1/2 w-10 -translate-x-1/2 cursor-ew-resize"
+              style={{ touchAction: 'none' }}
+            />
+            <span className="pointer-events-none absolute left-1/2 top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--accent-vermilion)] bg-[var(--bg-elevated)] text-[var(--accent-vermilion)] shadow-lg sm:h-8 sm:w-8">
               <MoveHorizontal className="h-3.5 w-3.5" />
             </span>
           </div>
@@ -329,19 +410,19 @@ export function SplitLoupe({
           <div className="flex items-center gap-1 font-mono text-[11.5px] text-[var(--text-secondary)] tabular-nums">
             <button
               type="button"
-              disabled={pageNumber <= 1}
-              onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
+              disabled={displayPage <= 1}
+              onClick={() => setPageNumber((p) => Math.max(1, Math.min(p, safePageCount) - 1))}
               aria-label="Previous page"
               className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
             <span className="min-w-[52px] text-center">
-              {pageNumber} / {safePageCount}
+              {displayPage} / {safePageCount}
             </span>
             <button
               type="button"
-              disabled={pageNumber >= safePageCount}
+              disabled={displayPage >= safePageCount}
               onClick={() => setPageNumber((p) => Math.min(safePageCount, p + 1))}
               aria-label="Next page"
               className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] disabled:opacity-40"

@@ -34,7 +34,7 @@ export function Header() {
 
   useEffect(() => {
     if (!privacyOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setPrivacyOpen(false);
       }
@@ -42,10 +42,10 @@ export function Header() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPrivacyOpen(false);
     };
-    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [privacyOpen]);
@@ -75,8 +75,11 @@ export function Header() {
         className="flex items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-[3px]"
       >
         {NAV_ITEMS.map((item) => {
+          const currentPath = pathname ?? '';
           const isActive =
-            item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+            item.href === '/'
+              ? currentPath === '/'
+              : currentPath.startsWith(item.href);
           return (
             <Link
               key={item.href}

@@ -1,11 +1,43 @@
 'use client';
 
-import { PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFStream } from 'pdf-lib';
+import {
+  PDFDocument,
+  PDFName,
+  PDFNumber,
+  PDFRawStream,
+  PDFStream,
+  type PDFContext,
+} from 'pdf-lib';
 import {
   resolveOptimalOutput,
   type CompressionSettings,
 } from './guard';
-import { loadPdfJs } from './pdfjs-loader';
+import { loadPdfJs, safeDestroyPdf } from './pdfjs-loader';
+
+const MAX_CANVAS_EDGE = 4096;
+const MAX_CANVAS_AREA = 16_000_000;
+
+function clampCanvasSize(
+  width: number,
+  height: number
+): { width: number; height: number } {
+  let w = Math.max(1, Math.round(width));
+  let h = Math.max(1, Math.round(height));
+  let scale = 1;
+  if (w > MAX_CANVAS_EDGE) scale = Math.min(scale, MAX_CANVAS_EDGE / w);
+  if (h > MAX_CANVAS_EDGE) scale = Math.min(scale, MAX_CANVAS_EDGE / h);
+  if (w * scale * h * scale > MAX_CANVAS_AREA) {
+    scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (w * h)));
+  }
+  w = Math.max(1, Math.round(w * scale));
+  h = Math.max(1, Math.round(h * scale));
+  return { width: w, height: h };
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
 
 export interface CompressionResult {
   bytes: Uint8Array;
@@ -19,8 +51,8 @@ export interface CompressionResult {
   usedVectorPreservation: boolean;
 }
 
-function getFilterNames(dict: PDFRawStream['dict']): string[] {
-  const filter = dict.get(PDFName.of('Filter'));
+function getFilterNames(dict: PDFRawStream['dict'], context: PDFContext): string[] {
+  const filter = context.lookup(dict.get(PDFName.of('Filter')));
   if (!filter) return [];
   const str = filter.toString();
   return str
@@ -30,8 +62,8 @@ function getFilterNames(dict: PDFRawStream['dict']): string[] {
     .filter(Boolean);
 }
 
-function hasUnsafePredictor(dict: PDFRawStream['dict']): boolean {
-  const decodeParms = dict.get(PDFName.of('DecodeParms'));
+function hasUnsafePredictor(dict: PDFRawStream['dict'], context: PDFContext): boolean {
+  const decodeParms = context.lookup(dict.get(PDFName.of('DecodeParms')));
   if (!decodeParms) return false;
   const text = decodeParms.toString();
   const match = text.match(/\/Predictor\s+(\d+)/);
@@ -39,6 +71,16 @@ function hasUnsafePredictor(dict: PDFRawStream['dict']): boolean {
   const predictor = Number(match[1]);
   // Predictor 1 means no prediction (safe); >= 2 uses TIFF/PNG row filters
   return Number.isFinite(predictor) && predictor > 1;
+}
+
+function isSupportedColorSpace(dict: PDFRawStream['dict'], context: PDFContext): 'rgb' | 'gray' | 'none' | 'other' {
+  const cs = context.lookup(dict.get(PDFName.of('ColorSpace')));
+  if (!cs) return 'none';
+  const text = cs.toString();
+  if (text.includes('DeviceCMYK') || text.includes('CMYK')) return 'other';
+  if (text.includes('DeviceRGB')) return 'rgb';
+  if (text.includes('DeviceGray')) return 'gray';
+  return 'other';
 }
 
 function computeTargetDimensions(
@@ -58,10 +100,7 @@ function computeTargetDimensions(
     scale = maxLongEdge / Math.max(width, height);
   }
 
-  return {
-    width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale)),
-  };
+  return clampCanvasSize(width * scale, height * scale);
 }
 
 function applyGrayscalePixels(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -114,6 +153,7 @@ async function recompressJpegBytes(
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       bitmap.close();
+      releaseCanvas(canvas);
       return null;
     }
 
@@ -129,6 +169,7 @@ async function recompressJpegBytes(
     }
 
     const outBytes = await encodeCanvasJpeg(canvas, settings.imageQuality);
+    releaseCanvas(canvas);
     if (!outBytes || outBytes.byteLength >= rawBytes.byteLength) {
       return null;
     }
@@ -141,29 +182,34 @@ async function recompressJpegBytes(
 
 async function recompressFlateImage(
   stream: PDFRawStream,
+  context: PDFContext,
   width: number,
   height: number,
   settings: CompressionSettings
 ): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
   try {
+    // Guard against absurdly large images that exceed browser canvas limits
+    if (width * height > MAX_CANVAS_AREA || width > MAX_CANVAS_EDGE || height > MAX_CANVAS_EDGE) {
+      return null;
+    }
     // Skip streams with PNG/TIFF row predictors to prevent garbled pixel data
-    if (hasUnsafePredictor(stream.dict)) return null;
+    if (hasUnsafePredictor(stream.dict, context)) return null;
 
-    const colorSpace = stream.dict.get(PDFName.of('ColorSpace'))?.toString() || '';
-    const bitsPerComponent = stream.dict.get(PDFName.of('BitsPerComponent'));
+    const csKind = isSupportedColorSpace(stream.dict, context);
+    const bitsPerComponent = context.lookup(stream.dict.get(PDFName.of('BitsPerComponent')));
     const bpc = bitsPerComponent instanceof PDFNumber ? bitsPerComponent.asNumber() : 8;
     if (bpc !== 8) return null;
 
-    const isRgb = colorSpace.includes('DeviceRGB');
-    const isGray = colorSpace.includes('DeviceGray');
+    const isRgb = csKind === 'rgb';
+    const isGray = csKind === 'gray';
     if (!isRgb && !isGray) return null;
 
     if (typeof DecompressionStream === 'undefined') return null;
     const ds = new DecompressionStream('deflate');
-    const writer = ds.writable.getWriter();
-    await writer.write(new Uint8Array(stream.contents));
-    await writer.close();
-    const decompressed = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    const decompressedStream = new Blob([new Uint8Array(stream.contents)])
+      .stream()
+      .pipeThrough(ds);
+    const decompressed = new Uint8Array(await new Response(decompressedStream).arrayBuffer());
 
     const channels = isRgb ? 3 : 1;
     const expectedLen = width * height * channels;
@@ -198,7 +244,10 @@ async function recompressFlateImage(
     srcCanvas.width = width;
     srcCanvas.height = height;
     const sCtx = srcCanvas.getContext('2d');
-    if (!sCtx) return null;
+    if (!sCtx) {
+      releaseCanvas(srcCanvas);
+      return null;
+    }
     sCtx.putImageData(new ImageData(rgba, width, height), 0, 0);
 
     const target = computeTargetDimensions(width, height, settings.targetDpi);
@@ -206,12 +255,18 @@ async function recompressFlateImage(
     dstCanvas.width = target.width;
     dstCanvas.height = target.height;
     const dCtx = dstCanvas.getContext('2d');
-    if (!dCtx) return null;
+    if (!dCtx) {
+      releaseCanvas(srcCanvas);
+      releaseCanvas(dstCanvas);
+      return null;
+    }
     dCtx.imageSmoothingEnabled = true;
     dCtx.imageSmoothingQuality = 'high';
     dCtx.drawImage(srcCanvas, 0, 0, target.width, target.height);
+    releaseCanvas(srcCanvas);
 
     const outBytes = await encodeCanvasJpeg(dstCanvas, settings.imageQuality);
+    releaseCanvas(dstCanvas);
     if (!outBytes || outBytes.byteLength >= stream.contents.byteLength) return null;
 
     return { bytes: outBytes, width: target.width, height: target.height };
@@ -248,7 +303,13 @@ async function compressPdfRasterFallback(
     for (let i = 1; i <= pageCount; i++) {
       const page = await srcDoc.getPage(i);
       const baseViewport = page.getViewport({ scale: 1 });
-      const renderViewport = page.getViewport({ scale });
+      const rawViewport = page.getViewport({ scale });
+      const clamped = clampCanvasSize(rawViewport.width, rawViewport.height);
+      const safeScale =
+        baseViewport.width > 0
+          ? Math.min(scale, clamped.width / baseViewport.width)
+          : scale;
+      const renderViewport = page.getViewport({ scale: safeScale });
 
       canvas.width = Math.max(1, Math.round(renderViewport.width));
       canvas.height = Math.max(1, Math.round(renderViewport.height));
@@ -278,7 +339,12 @@ async function compressPdfRasterFallback(
       onProgress?.(Math.round((i / pageCount) * 85) + 10);
     }
   } finally {
-    await srcDoc.destroy();
+    releaseCanvas(canvas);
+    safeDestroyPdf(loadingTask);
+  }
+
+  if (outDoc.getPageCount() === 0) {
+    throw new Error('Could not render any pages from this PDF.');
   }
 
   const saved = await outDoc.save({ useObjectStreams: true });
@@ -323,6 +389,10 @@ export async function compressPdfFile(
     throw new Error('This file is password-protected or not a valid PDF.');
   }
 
+  if (pdfDoc.isEncrypted) {
+    throw new Error('This PDF is password-protected and cannot be compressed.');
+  }
+
   const pageCount = pdfDoc.getPageCount();
   onProgress?.(22);
 
@@ -344,9 +414,9 @@ export async function compressPdfFile(
 
     for (const [ref, obj] of objects) {
       if (!(obj instanceof PDFRawStream)) continue;
-      const subtype = obj.dict.get(PDFName.of('Subtype'));
+      const subtype = pdfDoc.context.lookup(obj.dict.get(PDFName.of('Subtype')));
       if (subtype?.toString() !== '/Image') continue;
-      const isMask = obj.dict.get(PDFName.of('ImageMask'));
+      const isMask = pdfDoc.context.lookup(obj.dict.get(PDFName.of('ImageMask')));
       if (isMask?.toString() === 'true') continue;
       const hasSmask = obj.dict.get(PDFName.of('SMask'));
       if (hasSmask) continue;
@@ -355,19 +425,26 @@ export async function compressPdfFile(
 
     for (let i = 0; i < imageStreams.length; i++) {
       const { ref, stream } = imageStreams[i];
-      const filters = getFilterNames(stream.dict);
-      const wObj = stream.dict.get(PDFName.of('Width'));
-      const hObj = stream.dict.get(PDFName.of('Height'));
+      const filters = getFilterNames(stream.dict, pdfDoc.context);
+      const wObj = pdfDoc.context.lookup(stream.dict.get(PDFName.of('Width')));
+      const hObj = pdfDoc.context.lookup(stream.dict.get(PDFName.of('Height')));
       const width = wObj instanceof PDFNumber ? wObj.asNumber() : 0;
       const height = hObj instanceof PDFNumber ? hObj.asNumber() : 0;
 
       if (width > 24 && height > 24) {
         let replacement: { bytes: Uint8Array; width: number; height: number } | null = null;
+        const csKind = isSupportedColorSpace(stream.dict, pdfDoc.context);
 
-        if (filters.length === 1 && filters[0] === '/DCTDecode') {
+        if (filters.length === 1 && filters[0] === '/DCTDecode' && csKind !== 'other') {
           replacement = await recompressJpegBytes(stream.contents, width, height, settings);
         } else if (filters.length === 1 && filters[0] === '/FlateDecode') {
-          replacement = await recompressFlateImage(stream, width, height, settings);
+          replacement = await recompressFlateImage(
+            stream,
+            pdfDoc.context,
+            width,
+            height,
+            settings
+          );
         }
 
         if (replacement) {
@@ -379,6 +456,7 @@ export async function compressPdfFile(
           newDict.set(PDFName.of('Height'), PDFNumber.of(replacement.height));
           newDict.set(PDFName.of('Length'), PDFNumber.of(replacement.bytes.byteLength));
           newDict.delete(PDFName.of('DecodeParms'));
+          newDict.delete(PDFName.of('Decode'));
 
           const newStream = PDFRawStream.of(newDict, replacement.bytes);
           pdfDoc.context.assign(ref, newStream as PDFStream);

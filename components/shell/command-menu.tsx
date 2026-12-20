@@ -38,12 +38,12 @@ export function CommandMenu() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
+      const target = e.target instanceof Element ? e.target : null;
       const isEditable =
-        target &&
+        target !== null &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.isContentEditable ||
+          (target instanceof HTMLElement && target.isContentEditable) ||
           target.closest('.cm-editor'));
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -52,7 +52,7 @@ export function CommandMenu() {
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
+      if (pathname === '/' && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent('platen:export-pdf'));
         return;
@@ -64,7 +64,11 @@ export function CommandMenu() {
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.code === 'Backslash')) {
+      if (
+        pathname === '/' &&
+        (e.metaKey || e.ctrlKey) &&
+        (e.key === '\\' || e.code === 'Backslash')
+      ) {
         e.preventDefault();
         togglePreviewOnly();
         return;
@@ -88,7 +92,7 @@ export function CommandMenu() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setOpen, setShortcutsOpen, togglePreviewOnly, toggleUiTheme]);
+  }, [pathname, setOpen, setShortcutsOpen, togglePreviewOnly, toggleUiTheme]);
 
   const runAction = (fn: () => void) => {
     setOpen(false);

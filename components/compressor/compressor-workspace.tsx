@@ -19,6 +19,7 @@ import { generateSamplePdf } from '@/lib/compress/sample-pdf';
 import { formatBytes } from '@/lib/utils';
 
 function triggerDownload(bytes: Uint8Array, filename: string, mime = 'application/pdf') {
+  if (bytes.byteLength === 0) return;
   const blob = new Blob([new Uint8Array(bytes)], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -52,8 +53,11 @@ export function CompressorWorkspace() {
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settingsRef = useRef(settings);
   const itemsRef = useRef(items);
-  settingsRef.current = settings;
-  itemsRef.current = items;
+
+  useEffect(() => {
+    settingsRef.current = settings;
+    itemsRef.current = items;
+  }, [settings, items]);
 
   useEffect(() => {
     return () => {
@@ -150,24 +154,45 @@ export function CompressorWorkspace() {
       if (pdfs.length === 0) return;
 
       const newItems: QueueItem[] = [];
+      let readFailures = 0;
       for (const file of pdfs) {
-        const buf = await file.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        newItems.push({
-          id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name,
-          originalBytes: bytes,
-          originalSize: bytes.byteLength,
-          pageCount: 1,
-          imagesOptimized: 0,
-          progress: 0,
-          status: 'queued',
-        });
+        try {
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          if (bytes.byteLength === 0) {
+            readFailures += 1;
+            continue;
+          }
+          newItems.push({
+            id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: file.name,
+            originalBytes: bytes,
+            originalSize: bytes.byteLength,
+            pageCount: 1,
+            imagesOptimized: 0,
+            progress: 0,
+            status: 'queued',
+          });
+        } catch {
+          readFailures += 1;
+        }
       }
 
-      setItems((prev) => [...prev, ...newItems]);
+      if (readFailures > 0) {
+        setNotice(
+          `Could not read ${readFailures} ${readFailures === 1 ? 'file' : 'files'}.`
+        );
+      }
+      if (newItems.length === 0) return;
+
+      const prevPending = itemsRef.current.filter(
+        (q) => q.status === 'queued' || q.status === 'processing'
+      );
+      const nextItems = [...itemsRef.current, ...newItems];
+      itemsRef.current = nextItems;
+      setItems(nextItems);
       setSelectedId((curr) => curr || newItems[0].id);
-      void runBatch(newItems, settingsRef.current);
+      void runBatch([...prevPending, ...newItems], settingsRef.current);
     },
     [runBatch]
   );
@@ -175,6 +200,7 @@ export function CompressorWorkspace() {
   const handleSettingsChange = useCallback(
     (next: CompressionSettings) => {
       const prev = settingsRef.current;
+      settingsRef.current = next;
       setSettings(next);
       if (itemsRef.current.length === 0) return;
 
@@ -227,25 +253,41 @@ export function CompressorWorkspace() {
       return;
     }
 
-    const zip = new JSZip();
-    for (const item of ready) {
-      const name =
-        item.status === 'optimal' ? item.name : makeCompressedName(item.name);
-      zip.file(name, item.compressedBytes!);
+    try {
+      const zip = new JSZip();
+      const usedNames = new Set<string>();
+      for (const item of ready) {
+        const baseName =
+          item.status === 'optimal' ? item.name : makeCompressedName(item.name);
+        let uniqueName = baseName;
+        let counter = 2;
+        while (usedNames.has(uniqueName.toLowerCase())) {
+          uniqueName = baseName.replace(/(\.pdf)?$/i, ` (${counter})$1`);
+          counter += 1;
+        }
+        usedNames.add(uniqueName.toLowerCase());
+        zip.file(uniqueName, item.compressedBytes!);
+      }
+      const zipBytes = await zip.generateAsync({ type: 'uint8array' });
+      triggerDownload(zipBytes, 'platen-compressed-pdfs.zip', 'application/zip');
+    } catch {
+      setNotice('Could not package the compressed PDFs into a ZIP archive.');
     }
-    const zipBytes = await zip.generateAsync({ type: 'uint8array' });
-    triggerDownload(zipBytes, 'platen-compressed-pdfs.zip', 'application/zip');
   }, [items, handleDownloadOne]);
 
   const handleRemove = useCallback(
     (id: string) => {
-      setItems((prev) => {
-        const next = prev.filter((q) => q.id !== id);
-        if (selectedId === id) {
-          setSelectedId(next[0]?.id ?? null);
-        }
-        return next;
-      });
+      const next = itemsRef.current.filter((q) => q.id !== id);
+      itemsRef.current = next;
+      setItems(next);
+      if (next.length === 0) {
+        runTokenRef.current += 1;
+        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+        setIsProcessing(false);
+      }
+      if (selectedId === id) {
+        setSelectedId(next[0]?.id ?? null);
+      }
     },
     [selectedId]
   );
@@ -278,6 +320,10 @@ export function CompressorWorkspace() {
     const onDragLeave = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
+      if (!e.relatedTarget) {
+        resetDrag();
+        return;
+      }
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
       if (dragDepthRef.current === 0) resetDrag();
     };
@@ -293,12 +339,14 @@ export function CompressorWorkspace() {
     window.addEventListener('dragleave', onDragLeave);
     window.addEventListener('drop', onDrop);
     window.addEventListener('dragend', resetDrag);
+    window.addEventListener('blur', resetDrag);
     return () => {
       window.removeEventListener('dragenter', onDragEnter);
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
       window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('blur', resetDrag);
     };
   }, [addFiles]);
 
@@ -392,6 +440,7 @@ export function CompressorWorkspace() {
                   onClearAll={() => {
                     runTokenRef.current += 1;
                     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+                    itemsRef.current = [];
                     setIsProcessing(false);
                     setItems([]);
                     setSelectedId(null);

@@ -21,13 +21,19 @@ export async function generateSamplePdf(): Promise<File> {
 
   // Render a rich high-res architectural artwork plate onto canvas (high JPEG byte weight)
   const renderPlate = (variant: 0 | 1): Promise<Uint8Array> =>
-    new Promise((resolve) => {
+    new Promise((resolve, reject) => {
       const w = 1600;
       const h = 1000;
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
-      const ctx = canvas.getContext('2d')!;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        canvas.width = 0;
+        canvas.height = 0;
+        reject(new Error('Could not initialize 2D canvas context.'));
+        return;
+      }
 
       // Base studio lighting gradient
       const bg = ctx.createLinearGradient(0, 0, w, h);
@@ -97,8 +103,18 @@ export async function generateSamplePdf(): Promise<File> {
 
       canvas.toBlob(
         async (blob) => {
-          const buf = await blob!.arrayBuffer();
-          resolve(new Uint8Array(buf));
+          canvas.width = 0;
+          canvas.height = 0;
+          if (!blob) {
+            reject(new Error('Could not encode sample plate image.'));
+            return;
+          }
+          try {
+            const buf = await blob.arrayBuffer();
+            resolve(new Uint8Array(buf));
+          } catch (err) {
+            reject(err);
+          }
         },
         'image/jpeg',
         0.96

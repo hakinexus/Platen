@@ -5,6 +5,7 @@ import { ThemeSync } from '@/components/shell/theme-sync';
 import { Header } from '@/components/shell/header';
 import { CommandMenu } from '@/components/shell/command-menu';
 import { ShortcutsModal } from '@/components/shell/shortcuts-modal';
+import 'katex/dist/katex.min.css';
 import './globals.css';
 
 const geist = Geist({

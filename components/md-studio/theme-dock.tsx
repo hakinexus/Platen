@@ -48,7 +48,7 @@ export function ThemeDock({
 
   useEffect(() => {
     if (!openMenu) return;
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (dockRef.current && !dockRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
       }
@@ -56,10 +56,10 @@ export function ThemeDock({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpenMenu(null);
     };
-    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKey);
     };
   }, [openMenu]);
@@ -96,7 +96,7 @@ export function ThemeDock({
                 transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                 role="menu"
                 aria-label="Choose typeset theme"
-                className="fixed bottom-[64px] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[264px]"
+                className="fixed bottom-[calc(64px+env(safe-area-inset-bottom))] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[264px]"
               >
                 {TYPESET_THEMES.map((item) => {
                   const selected = item.id === theme;
@@ -196,7 +196,7 @@ export function ThemeDock({
                 transition={{ duration: 0.14 }}
                 role="menu"
                 aria-label="Choose page margins"
-                className="fixed bottom-[64px] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[196px]"
+                className="fixed bottom-[calc(64px+env(safe-area-inset-bottom))] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[208px]"
               >
                 {MARGIN_LIST.map((mId) => {
                   const preset = MARGIN_PRESETS[mId];
@@ -211,10 +211,17 @@ export function ThemeDock({
                         onMarginPresetChange(mId);
                         setOpenMenu(null);
                       }}
-                      className="flex w-full items-center justify-between rounded-[6px] px-2.5 py-2 text-left text-[12.5px] transition-colors hover:bg-[var(--bg-surface)]"
+                      className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-2 text-left text-[12.5px] transition-colors ${
+                        selected
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'hover:bg-[var(--bg-surface)]'
+                      }`}
                     >
-                      <span className="font-medium text-[var(--text-primary)]">
-                        {preset.label}
+                      <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                        <span>{preset.label}</span>
+                        {selected && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent-vermilion)]" />
+                        )}
                       </span>
                       <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
                         {preset.leftMm} mm
@@ -253,7 +260,7 @@ export function ThemeDock({
                 transition={{ duration: 0.14 }}
                 role="dialog"
                 aria-label="Header and footer options"
-                className="fixed bottom-[64px] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[228px] sm:p-3"
+                className="fixed bottom-[calc(64px+env(safe-area-inset-bottom))] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[228px] sm:p-3"
               >
                 <div className="mb-2.5 text-[11.5px] font-medium text-[var(--text-muted)]">
                   Page chrome
