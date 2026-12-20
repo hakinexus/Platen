@@ -1,0 +1,6 @@
+{
+  "name": "Platen",
+  "description": "Typeset and compress. Nothing else. Local-first Markdown-to-PDF typesetting and vector-preserving PDF compression in your browser.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
