@@ -8,7 +8,15 @@ import {
   useState,
   forwardRef,
 } from 'react';
-import { Minus, Plus, Columns2, Maximize2, Minimize2 } from 'lucide-react';
+import {
+  Minus,
+  Plus,
+  Columns2,
+  Maximize2,
+  Minimize2,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import { compileMarkdown } from '@/lib/markdown/pipeline';
 import { getThemeStylesheet } from '@/lib/pdf/themes';
 import {
@@ -51,10 +59,18 @@ function formatDateStamp(): string {
   });
 }
 
+function unescapeTitle(raw: string): string {
+  return raw
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"');
+}
+
 /**
  * Splits compiled HTML into discrete paper pages by measuring top-level blocks
  * inside an offscreen exact-millimeter container, enforcing orphan/widow rules
- * (headings never dangle at the bottom of a sheet).
+ * and keeping headings paired with the block that follows them.
  */
 function paginateMeasuredNodes(
   container: HTMLElement,
@@ -74,6 +90,7 @@ function paginateMeasuredNodes(
       marginTop: mt,
       marginBottom: mb,
       isHeading: /^H[1-4]$/.test(el.tagName),
+      isList: el.tagName === 'UL' || el.tagName === 'OL',
     };
   });
 
@@ -94,7 +111,7 @@ function paginateMeasuredNodes(
     const effectiveMt = current.length === 0 ? 0 : item.marginTop;
     const needed = effectiveMt + item.height;
 
-    // Keep-with-next rule for headings: check if heading + next block fit together
+    // Keep-with-next rule for headings so headings never dangle at page bottom
     if (item.isHeading && i + 1 < heights.length && current.length > 0) {
       const next = heights[i + 1];
       const combined = needed + item.marginBottom + next.height;
@@ -103,12 +120,47 @@ function paginateMeasuredNodes(
       }
     }
 
+    // Split oversized multi-item lists across pages gracefully
+    if (item.isList && used + needed > contentHeightPx && item.el.children.length > 1) {
+      const listTag = item.el.tagName.toLowerCase();
+      const listClass = item.el.className;
+      const listItems = Array.from(item.el.children) as HTMLElement[];
+      let chunk: string[] = [];
+
+      for (const li of listItems) {
+        const liRect = li.getBoundingClientRect();
+        const liStyle = window.getComputedStyle(li);
+        const liH = liRect.height + (parseFloat(liStyle.marginBottom) || 0);
+
+        if (chunk.length > 0 && used + liH > contentHeightPx) {
+          current.push(
+            `<${listTag}${listClass ? ` class="${listClass}"` : ''}>${chunk.join('')}</${listTag}>`
+          );
+          flush();
+          chunk = [];
+        }
+        chunk.push(li.outerHTML);
+        used += liH;
+      }
+
+      if (chunk.length > 0) {
+        current.push(
+          `<${listTag}${listClass ? ` class="${listClass}"` : ''}>${chunk.join('')}</${listTag}>`
+        );
+        used += item.marginBottom * 0.5;
+      }
+      continue;
+    }
+
     if (current.length > 0 && used + needed > contentHeightPx) {
       flush();
     }
 
     current.push(item.el.outerHTML);
-    used += (current.length === 1 ? 0 : item.marginTop) + item.height + item.marginBottom * 0.5;
+    used +=
+      (current.length === 1 ? 0 : item.marginTop) +
+      item.height +
+      item.marginBottom * 0.5;
   }
 
   flush();
@@ -136,12 +188,14 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
   ) {
     const viewportRef = useRef<HTMLDivElement>(null);
     const measureRef = useRef<HTMLDivElement>(null);
+    const sheetRefs = useRef<Array<HTMLDivElement | null>>([]);
     const [compiledHtml, setCompiledHtml] = useState('');
     const [docTitle, setDocTitle] = useState(filename);
     const [pages, setPages] = useState<string[]>(['']);
     const [activePage, setActivePage] = useState(1);
     const [viewportWidth, setViewportWidth] = useState(640);
-    const [dateStamp] = useState(() => formatDateStamp());
+    // Client-only date stamp to prevent SSR/timezone hydration mismatch
+    const [dateStamp, setDateStamp] = useState('');
     const lastRenderedHtmlRef = useRef('');
 
     const paper = PAPER_SIZES[paperSize];
@@ -149,12 +203,16 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
     const themeCss = useMemo(() => getThemeStylesheet(theme), [theme]);
 
     const contentWidthPx = paper.widthPx - margin.leftPx - margin.rightPx;
-    const contentHeightPx = paper.heightPx - margin.topPx - margin.bottomPx - 8;
+    const contentHeightPx = paper.heightPx - margin.topPx - margin.bottomPx - 12;
+
+    useEffect(() => {
+      setDateStamp(formatDateStamp());
+    }, []);
 
     useImperativeHandle(ref, () => ({
       getPrintableData: () => ({
         html: lastRenderedHtmlRef.current || compiledHtml,
-        title: docTitle || filename,
+        title: unescapeTitle(docTitle || filename),
       }),
     }));
 
@@ -177,7 +235,9 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
           const result = await compileMarkdown(markdown);
           if (cancelled) return;
           let finalHtml = result.html;
-          setDocTitle(result.title || filename.replace(/\.(md|markdown)$/i, ''));
+          setDocTitle(
+            result.title || filename.replace(/\.(md|markdown)$/i, '')
+          );
 
           if (result.hasMermaid && typeof window !== 'undefined') {
             try {
@@ -197,17 +257,19 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
               for (const node of Array.from(nodes)) {
                 const source = node.getAttribute('data-mermaid-source') || '';
                 if (!source) continue;
+                const id = `platen-mmd-${Date.now()}-${idx++}`;
                 try {
-                  const id = `platen-mmd-${Date.now()}-${idx++}`;
                   const { svg } = await mermaid.render(id, source);
                   node.innerHTML = svg;
                 } catch {
-                  // Keep fallback pre block cleanly if diagram syntax is incomplete while typing
+                  // Clean up any orphan element Mermaid leaves in body on parse error
+                  document.getElementById(`d${id}`)?.remove();
+                  document.getElementById(id)?.remove();
                 }
               }
               finalHtml = wrapper.innerHTML;
             } catch {
-              // Ignore mermaid failure gracefully
+              // Keep safe pre fallback if mermaid cannot load
             }
           }
 
@@ -215,7 +277,7 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
           lastRenderedHtmlRef.current = finalHtml;
           setCompiledHtml(finalHtml);
         } catch {
-          // Preserve last good render if incomplete input fails
+          // Preserve last good render while user is typing incomplete syntax
         }
       }, 90);
 
@@ -258,7 +320,6 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
       }
     }, [scrollRatio]);
 
-    // Track current visible page on scroll
     const handleScroll = () => {
       const el = viewportRef.current;
       if (!el || pages.length <= 1) return;
@@ -268,13 +329,25 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
         return;
       }
       const ratio = el.scrollTop / max;
-      const next = Math.min(pages.length, Math.max(1, Math.round(ratio * (pages.length - 1)) + 1));
+      const next = Math.min(
+        pages.length,
+        Math.max(1, Math.round(ratio * (pages.length - 1)) + 1)
+      );
       setActivePage(next);
+    };
+
+    const jumpToPage = (pageNum: number) => {
+      const clamped = Math.min(pages.length, Math.max(1, pageNum));
+      setActivePage(clamped);
+      const sheet = sheetRefs.current[clamped - 1];
+      if (sheet) {
+        sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     };
 
     const computedScale = useMemo(() => {
       if (zoom !== 'fit') return Number(zoom) / 100;
-      const horizontalPadding = spreadMode && pages.length > 1 ? 80 : 48;
+      const horizontalPadding = spreadMode && pages.length > 1 ? 80 : 40;
       const targetWidth =
         spreadMode && pages.length > 1
           ? paper.widthPx * 2 + 24
@@ -284,31 +357,50 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
     }, [zoom, viewportWidth, paper.widthPx, spreadMode, pages.length]);
 
     const stepZoom = (dir: -1 | 1) => {
-      const currentIdx =
-        zoom === 'fit'
-          ? 1
-          : Math.max(0, ZOOM_STEPS.indexOf(zoom));
+      const currentIdx = zoom === 'fit' ? 1 : Math.max(0, ZOOM_STEPS.indexOf(zoom));
       const nextIdx = Math.min(ZOOM_STEPS.length - 1, Math.max(0, currentIdx + dir));
       onZoomChange(ZOOM_STEPS[nextIdx]);
     };
 
-    const cleanTitle = docTitle.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+    const cleanTitle = unescapeTitle(docTitle);
+    const isEmpty = !markdown.trim();
 
     return (
       <div className="flex h-full min-h-0 flex-col bg-[var(--bg-canvas)]">
-        {/* Dynamic theme stylesheet scoped exclusively to preview paper & offscreen measurer */}
         <style dangerouslySetInnerHTML={{ __html: themeCss }} />
 
         {/* Preview toolbar */}
-        <div className="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4">
-          <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
-            <span>
+        <div className="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-4">
+          <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
+            {pages.length > 1 && (
+              <button
+                type="button"
+                disabled={activePage <= 1}
+                onClick={() => jumpToPage(activePage - 1)}
+                aria-label="Previous page"
+                className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <span className="whitespace-nowrap">
               Page {activePage} of {pages.length}
             </span>
+            {pages.length > 1 && (
+              <button
+                type="button"
+                disabled={activePage >= pages.length}
+                onClick={() => jumpToPage(activePage + 1)}
+                aria-label="Next page"
+                className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            )}
             <span aria-hidden="true" className="hidden text-[var(--text-muted)] sm:inline">
               ·
             </span>
-            <span className="hidden text-[var(--text-muted)] sm:inline">
+            <span className="hidden whitespace-nowrap text-[var(--text-muted)] sm:inline">
               {paper.label} ({paper.widthMm}×{paper.heightMm} mm)
             </span>
           </div>
@@ -326,7 +418,7 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
               type="button"
               onClick={() => onZoomChange(zoom === 'fit' ? '100' : 'fit')}
               title="Toggle Fit / 100%"
-              className="h-7 min-w-[46px] rounded-[5px] px-1.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] tabular-nums transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              className="h-7 min-w-[44px] rounded-[5px] px-1.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] tabular-nums transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               {zoom === 'fit' ? 'Fit' : `${zoom}%`}
             </button>
@@ -352,7 +444,7 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
               title="Spread view"
               className={`hidden h-7 w-7 items-center justify-center rounded-[5px] transition-colors xl:flex ${
                 spreadMode
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-hairline)]'
+                  ? 'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -365,7 +457,7 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
               aria-pressed={previewOnly}
               aria-label={previewOnly ? 'Show split editor' : 'Expand full preview'}
               title={previewOnly ? 'Show editor (⌘\\)' : 'Full preview (⌘\\)'}
-              className="hidden h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] md:flex"
+              className="hidden h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] min-[900px]:flex"
             >
               {previewOnly ? (
                 <Minimize2 className="h-3.5 w-3.5" />
@@ -417,8 +509,11 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
               return (
                 <div
                   key={`${paperSize}-${marginPreset}-${pageNumber}`}
+                  ref={(el) => {
+                    sheetRefs.current[index] = el;
+                  }}
                   style={{ width: scaledW, height: scaledH }}
-                  className="relative shrink-0"
+                  className="relative shrink-0 scroll-mt-6"
                   data-testid="paper-sheet"
                 >
                   <div
@@ -449,31 +544,46 @@ export const PaperPreview = forwardRef<PaperPreviewHandle, PaperPreviewProps>(
                     )}
 
                     {/* Page body */}
-                    <article
-                      className="platen-doc platen-paper-content"
-                      style={{ width: '100%' }}
-                      dangerouslySetInnerHTML={{ __html: pageHtml }}
-                    />
+                    {isEmpty && pageNumber === 1 ? (
+                      <div className="flex h-full flex-col items-center justify-center text-center">
+                        <p className="font-serif text-[18px] italic text-[#8A877F]">
+                          Blank {paper.label} sheet
+                        </p>
+                        <p className="mt-2 max-w-[34ch] font-sans text-[12px] text-[#A29F97]">
+                          Start typing Markdown, choose a sample, or drop a .md file
+                          anywhere on the window.
+                        </p>
+                      </div>
+                    ) : (
+                      <article
+                        className="platen-doc platen-paper-content"
+                        style={{ width: '100%', maxHeight: contentHeightPx + 6, overflow: 'auto' }}
+                        dangerouslySetInnerHTML={{ __html: pageHtml }}
+                      />
+                    )}
 
                     {/* Running footer */}
-                    {(headerFooter.showExportDate || headerFooter.showPageNumbers) && (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute bottom-0 left-0 right-0 flex items-center justify-between font-mono text-[9.5px] text-[#7D7A72] tabular-nums"
-                        style={{
-                          height: Math.max(28, margin.bottomPx * 0.65),
-                          paddingLeft: margin.leftPx,
-                          paddingRight: margin.rightPx,
-                        }}
-                      >
-                        <span>{headerFooter.showExportDate ? dateStamp : ''}</span>
-                        <span>
-                          {headerFooter.showPageNumbers
-                            ? `${pageNumber} / ${pages.length}`
-                            : ''}
-                        </span>
-                      </div>
-                    )}
+                    {(headerFooter.showExportDate || headerFooter.showPageNumbers) &&
+                      !isEmpty && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute bottom-0 left-0 right-0 flex items-center justify-between font-mono text-[9.5px] text-[#7D7A72] tabular-nums"
+                          style={{
+                            height: Math.max(28, margin.bottomPx * 0.65),
+                            paddingLeft: margin.leftPx,
+                            paddingRight: margin.rightPx,
+                          }}
+                        >
+                          <span>
+                            {headerFooter.showExportDate && dateStamp ? dateStamp : ''}
+                          </span>
+                          <span>
+                            {headerFooter.showPageNumbers
+                              ? `${pageNumber} / ${pages.length}`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
                   </div>
                 </div>
               );

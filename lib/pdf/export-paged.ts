@@ -131,16 +131,24 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
       })
       .join('\n');
 
+    const safeHtmlTitle = options.filename
+      .replace(/\.(md|markdown)$/i, '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
     const printHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>${options.filename.replace(/\.(md|markdown)$/i, '')}</title>
+  <title>${safeHtmlTitle}</title>
   ${headAssets}
   <style>
     ${buildFontVariablesCss()}
     ${pageCss}
     html, body {
+      color-scheme: light !important;
       margin: 0 !important;
       padding: 0 !important;
       background: #FFFFFF !important;
@@ -191,7 +199,18 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
     doc.write(printHtml);
     doc.close();
 
+    let printed = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      iframe.remove();
+    };
+
     const triggerPrint = async () => {
+      if (printed) return;
+      printed = true;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
       try {
         if (iframe.contentDocument?.fonts?.ready) {
           await iframe.contentDocument.fonts.ready;
@@ -201,14 +220,13 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
       }
       await new Promise((r) => setTimeout(r, 120));
       try {
+        iframe.contentWindow?.addEventListener('afterprint', cleanup, { once: true });
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch {
         // Browser may block print in headless environments
       } finally {
-        setTimeout(() => {
-          iframe.remove();
-        }, 1200);
+        setTimeout(cleanup, 3000);
         resolve();
       }
     };
@@ -218,10 +236,10 @@ export function exportMarkdownToPdf(options: ExportPdfOptions): Promise<void> {
     };
 
     // Fallback in case onload fires synchronously with doc.write
-    setTimeout(() => {
-      if (document.getElementById('platen-print-frame') === iframe) {
+    fallbackTimer = setTimeout(() => {
+      if (!printed && document.getElementById('platen-print-frame') === iframe) {
         void triggerPrint();
       }
-    }, 600);
+    }, 650);
   });
 }

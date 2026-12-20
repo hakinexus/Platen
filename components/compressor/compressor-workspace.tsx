@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import JSZip from 'jszip';
+import { X } from 'lucide-react';
 import { UploadZone } from './upload-zone';
 import { SplitLoupe } from './split-loupe';
 import { ProfilePanel } from './profile-panel';
@@ -43,12 +44,22 @@ export function CompressorWorkspace() {
   const [dragging, setDragging] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
   const runTokenRef = useRef(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settingsRef = useRef(settings);
+  const itemsRef = useRef(items);
   settingsRef.current = settings;
+  itemsRef.current = items;
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
 
   const compressItem = useCallback(
     async (item: QueueItem, activeSettings: CompressionSettings, token: number) => {
@@ -126,6 +137,16 @@ export function CompressorWorkspace() {
       const pdfs = fileList.filter(
         (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
       );
+      const rejected = fileList.length - pdfs.length;
+      if (rejected > 0) {
+        setNotice(
+          rejected === fileList.length
+            ? 'Only PDF files are supported.'
+            : `Skipped ${rejected} non-PDF ${rejected === 1 ? 'file' : 'files'}.`
+        );
+      } else {
+        setNotice(null);
+      }
       if (pdfs.length === 0) return;
 
       const newItems: QueueItem[] = [];
@@ -153,20 +174,36 @@ export function CompressorWorkspace() {
 
   const handleSettingsChange = useCallback(
     (next: CompressionSettings) => {
+      const prev = settingsRef.current;
       setSettings(next);
-      if (items.length > 0) {
-        const snapshot = items;
-        void runBatch(snapshot, next);
+      if (itemsRef.current.length === 0) return;
+
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+
+      const isSliderAdjustment =
+        next.profile === 'custom' &&
+        prev.profile === 'custom' &&
+        (next.targetDpi !== prev.targetDpi || next.imageQuality !== prev.imageQuality);
+
+      if (isSliderAdjustment) {
+        debounceTimerRef.current = setTimeout(() => {
+          void runBatch(itemsRef.current, next);
+        }, 320);
+      } else {
+        void runBatch(itemsRef.current, next);
       }
     },
-    [items, runBatch]
+    [runBatch]
   );
 
   const handleLoadSample = useCallback(async () => {
     setLoadingSample(true);
+    setNotice(null);
     try {
       const file = await generateSamplePdf();
       await addFiles([file]);
+    } catch {
+      setNotice('Could not generate the sample PDF in this browser.');
     } finally {
       setLoadingSample(false);
     }
@@ -213,34 +250,41 @@ export function CompressorWorkspace() {
     [selectedId]
   );
 
-  // Command palette open-file listener
   useEffect(() => {
     const onOpen = () => fileInputRef.current?.click();
     window.addEventListener('platen:open-file', onOpen);
     return () => window.removeEventListener('platen:open-file', onOpen);
   }, []);
 
-  // Full-window drag and drop
   useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types || []).includes('Files');
+
+    const resetDrag = () => {
+      dragDepthRef.current = 0;
+      setDragging(false);
+    };
+
     const onDragEnter = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (!hasFiles(e)) return;
       e.preventDefault();
       dragDepthRef.current += 1;
       setDragging(true);
     };
     const onDragOver = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (!hasFiles(e)) return;
       e.preventDefault();
     };
     const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
       e.preventDefault();
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-      if (dragDepthRef.current === 0) setDragging(false);
+      if (dragDepthRef.current === 0) resetDrag();
     };
     const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
       e.preventDefault();
-      dragDepthRef.current = 0;
-      setDragging(false);
+      resetDrag();
       const files = Array.from(e.dataTransfer?.files || []);
       if (files.length > 0) void addFiles(files);
     };
@@ -248,11 +292,13 @@ export function CompressorWorkspace() {
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('dragleave', onDragLeave);
     window.addEventListener('drop', onDrop);
+    window.addEventListener('dragend', resetDrag);
     return () => {
       window.removeEventListener('dragenter', onDragEnter);
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
+      window.removeEventListener('dragend', resetDrag);
     };
   }, [addFiles]);
 
@@ -278,6 +324,23 @@ export function CompressorWorkspace() {
         }}
       />
 
+      {notice && (
+        <div
+          role="alert"
+          className="flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--accent-soft)] px-4 py-2 text-[12.5px] text-[var(--text-primary)]"
+        >
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {items.length === 0 ? (
         <main className="flex flex-1 flex-col">
           <UploadZone
@@ -300,6 +363,7 @@ export function CompressorWorkspace() {
                   finalSize={activeItem.finalSize}
                   isAlreadyOptimal={activeItem.status === 'optimal'}
                   pageCount={activeItem.pageCount}
+                  imagesOptimized={activeItem.imagesOptimized}
                   processing={activeItem.status === 'processing'}
                 />
 
@@ -325,6 +389,14 @@ export function CompressorWorkspace() {
                   onDownloadOne={handleDownloadOne}
                   onRemove={handleRemove}
                   onAddMore={() => fileInputRef.current?.click()}
+                  onClearAll={() => {
+                    runTokenRef.current += 1;
+                    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+                    setIsProcessing(false);
+                    setItems([]);
+                    setSelectedId(null);
+                    setNotice(null);
+                  }}
                 />
               </>
             )}

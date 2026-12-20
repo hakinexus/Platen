@@ -21,8 +21,8 @@ import { markdown as markdownLang } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Italic, Code, Quote, Link2, FolderOpen, Trash2, ChevronDown } from 'lucide-react';
-import { countWords, estimateReadingTime } from '@/lib/utils';
+import { Bold, Italic, Code, Quote, Link2, FolderOpen, Trash2, ChevronDown, Undo2 } from 'lucide-react';
+import { countWords, estimateReadingTime, sanitizeFilename } from '@/lib/utils';
 import { SAMPLE_DOCUMENTS } from '@/lib/markdown/sample';
 import { usePlatenStore } from '@/store/use-platen-store';
 
@@ -70,9 +70,11 @@ export function MarkdownEditor({
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onScrollRatioRef = useRef(onScrollRatio);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [bubble, setBubble] = useState<BubblePos | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [samplesOpen, setSamplesOpen] = useState(false);
+  const [clearedBackup, setClearedBackup] = useState<string | null>(null);
   const samplesRef = useRef<HTMLDivElement>(null);
 
   const setTypesetTheme = usePlatenStore((s) => s.setTypesetTheme);
@@ -84,6 +86,12 @@ export function MarkdownEditor({
   const readTime = estimateReadingTime(words);
 
   useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!samplesOpen) return;
     const onDown = (e: MouseEvent) => {
       if (samplesRef.current && !samplesRef.current.contains(e.target as Node)) {
@@ -93,6 +101,22 @@ export function MarkdownEditor({
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
   }, [samplesOpen]);
+
+  const handleClear = () => {
+    if (!value.trim()) return;
+    setClearedBackup(value);
+    onChange('');
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => setClearedBackup(null), 6500);
+  };
+
+  const handleUndoClear = () => {
+    if (clearedBackup !== null) {
+      onChange(clearedBackup);
+      setClearedBackup(null);
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    }
+  };
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -109,9 +133,9 @@ export function MarkdownEditor({
           const hostRect = hostRef.current?.getBoundingClientRect();
           if (coords && hostRect) {
             const top = Math.max(8, coords.top - hostRect.top - 42);
-            const left = Math.min(
-              Math.max(12, coords.left - hostRect.left),
-              hostRect.width - 208
+            const left = Math.max(
+              8,
+              Math.min(coords.left - hostRect.left, hostRect.width - 184)
             );
             setBubble({ top, left });
             return;
@@ -218,11 +242,12 @@ export function MarkdownEditor({
               onChange={(e) => onFilenameChange(e.target.value)}
               onBlur={() => {
                 setEditingName(false);
-                if (!filename.trim()) onFilenameChange('untitled.md');
+                onFilenameChange(sanitizeFilename(filename, '.md'));
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === 'Escape') {
                   setEditingName(false);
+                  onFilenameChange(sanitizeFilename(filename, '.md'));
                 }
               }}
               className="w-[180px] rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-primary)] outline-none"
@@ -304,10 +329,11 @@ export function MarkdownEditor({
 
           <button
             type="button"
-            onClick={() => onChange('')}
+            onClick={handleClear}
+            disabled={!value.trim()}
             aria-label="Clear editor"
             title="Clear document"
-            className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -322,6 +348,24 @@ export function MarkdownEditor({
           aria-label="Markdown source editor"
           data-testid="markdown-editor"
         />
+
+        {clearedBackup !== null && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute bottom-3 left-3 z-30 flex items-center gap-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] text-[var(--text-primary)] shadow-lg"
+          >
+            <span className="text-[var(--text-secondary)]">Document cleared.</span>
+            <button
+              type="button"
+              onClick={handleUndoClear}
+              className="inline-flex items-center gap-1 font-medium text-[var(--accent-vermilion)] transition-opacity hover:opacity-80"
+            >
+              <Undo2 className="h-3 w-3" />
+              <span>Undo</span>
+            </button>
+          </div>
+        )}
 
         {bubble && (
           <div

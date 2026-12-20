@@ -79,46 +79,56 @@ export function StudioWorkspace() {
   useEffect(() => {
     const onExportEvent = () => void handleExport();
     const onOpenEvent = () => handleOpenFile();
+    const onCopyHtmlEvent = () => {
+      const data = previewRef.current?.getPrintableData();
+      if (data?.html && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(data.html).catch(() => {});
+      }
+    };
     window.addEventListener('platen:export-pdf', onExportEvent);
     window.addEventListener('platen:open-file', onOpenEvent);
+    window.addEventListener('platen:copy-html', onCopyHtmlEvent);
     return () => {
       window.removeEventListener('platen:export-pdf', onExportEvent);
       window.removeEventListener('platen:open-file', onOpenEvent);
+      window.removeEventListener('platen:copy-html', onCopyHtmlEvent);
     };
   }, [handleExport, handleOpenFile]);
 
   // Full-window drag and drop for .md / .markdown / .txt files
   useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types || []).includes('Files');
+
+    const resetDrag = () => {
+      dragDepthRef.current = 0;
+      setDraggingFile(false);
+      setDraggedFilename('');
+    };
+
     const onDragEnter = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (!hasFiles(e)) return;
       e.preventDefault();
       dragDepthRef.current += 1;
-      const item = e.dataTransfer.items?.[0];
-      if (item && item.kind === 'file') {
-        setDraggedFilename(e.dataTransfer.files?.[0]?.name || '');
-      }
       setDraggingFile(true);
     };
 
     const onDragOver = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (!hasFiles(e)) return;
       e.preventDefault();
     };
 
     const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
       e.preventDefault();
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-      if (dragDepthRef.current === 0) {
-        setDraggingFile(false);
-        setDraggedFilename('');
-      }
+      if (dragDepthRef.current === 0) resetDrag();
     };
 
     const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
       e.preventDefault();
-      dragDepthRef.current = 0;
-      setDraggingFile(false);
-      setDraggedFilename('');
+      resetDrag();
       const file = e.dataTransfer?.files?.[0];
       if (file) {
         void readMarkdownFile(file);
@@ -129,11 +139,13 @@ export function StudioWorkspace() {
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('dragleave', onDragLeave);
     window.addEventListener('drop', onDrop);
+    window.addEventListener('dragend', resetDrag);
     return () => {
       window.removeEventListener('dragenter', onDragEnter);
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
+      window.removeEventListener('dragend', resetDrag);
     };
   }, [readMarkdownFile]);
 

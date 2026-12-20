@@ -31,7 +31,7 @@ export function ProfilePanel({
       <div className="space-y-6">
         {/* Profile Cards */}
         <div>
-          <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+          <h2 className="mb-3 text-[12px] font-medium text-[var(--text-secondary)]">
             Compression profile
           </h2>
           <div className="overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] divide-y divide-[var(--border-hairline)]">
@@ -131,24 +131,40 @@ export function ProfilePanel({
 
         {/* Toggle Options */}
         <div className="space-y-3 border-t border-[var(--border-hairline)] pt-5">
-          <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px] text-[var(--text-primary)]">
+          <label
+            className={`flex items-center justify-between gap-3 text-[13px] ${
+              settings.profile === 'lossless'
+                ? 'cursor-not-allowed text-[var(--text-muted)]'
+                : 'cursor-pointer text-[var(--text-primary)]'
+            }`}
+          >
             <span>Convert to Grayscale</span>
             <input
               type="checkbox"
-              checked={settings.grayscale}
+              disabled={settings.profile === 'lossless'}
+              checked={settings.profile === 'lossless' ? false : settings.grayscale}
               onChange={(e) => onChange({ ...settings, grayscale: e.target.checked })}
-              className="h-4 w-4 rounded-[3px] accent-[var(--accent-vermilion)]"
+              className="h-4 w-4 rounded-[3px] accent-[var(--accent-vermilion)] disabled:opacity-40"
             />
           </label>
-          <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px] text-[var(--text-primary)]">
+          <label
+            className={`flex items-center justify-between gap-3 text-[13px] ${
+              settings.profile === 'lossless'
+                ? 'cursor-not-allowed text-[var(--text-muted)]'
+                : 'cursor-pointer text-[var(--text-primary)]'
+            }`}
+          >
             <span>Preserve vector text</span>
             <input
               type="checkbox"
-              checked={settings.preserveVectorText}
+              disabled={settings.profile === 'lossless'}
+              checked={
+                settings.profile === 'lossless' ? true : settings.preserveVectorText
+              }
               onChange={(e) =>
                 onChange({ ...settings, preserveVectorText: e.target.checked })
               }
-              className="h-4 w-4 rounded-[3px] accent-[var(--accent-vermilion)]"
+              className="h-4 w-4 rounded-[3px] accent-[var(--accent-vermilion)] disabled:opacity-40"
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px] text-[var(--text-primary)]">
@@ -162,7 +178,12 @@ export function ProfilePanel({
               className="h-4 w-4 rounded-[3px] accent-[var(--accent-vermilion)]"
             />
           </label>
-          {!settings.preserveVectorText && (
+          {settings.profile === 'lossless' && (
+            <p className="text-[11.5px] leading-[1.45] text-[var(--text-muted)]">
+              Lossless preserves every image stream and vector glyph untouched.
+            </p>
+          )}
+          {settings.profile !== 'lossless' && !settings.preserveVectorText && (
             <p className="text-[11.5px] leading-[1.45] text-[var(--text-muted)]">
               Raster mode turns pages into compressed images. Ideal for scanned
               documents; disables text selection.

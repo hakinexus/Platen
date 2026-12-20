@@ -1,6 +1,6 @@
 'use client';
 
-import { Upload, Sparkles } from 'lucide-react';
+import { Upload, FileText } from 'lucide-react';
 
 interface UploadZoneProps {
   onBrowse: () => void;
@@ -77,7 +77,7 @@ export function UploadZone({
           disabled={loadingSample}
           className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)] underline underline-offset-4 transition-colors hover:text-[var(--text-primary)] disabled:opacity-50"
         >
-          <Sparkles className="h-3 w-3" />
+          <FileText className="h-3 w-3" />
           <span>{loadingSample ? 'Generating specimen…' : 'Try sample PDF'}</span>
         </button>
       </div>

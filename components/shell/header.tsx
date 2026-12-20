@@ -110,7 +110,7 @@ export function Header() {
             onClick={() => setPrivacyOpen((v) => !v)}
             aria-expanded={privacyOpen}
             aria-label="Local processing privacy details"
-            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] sm:h-8 sm:px-2"
           >
             <span
               aria-hidden="true"
@@ -128,7 +128,7 @@ export function Header() {
                 transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                 role="dialog"
                 aria-label="Local privacy guarantee"
-                className="absolute right-0 top-[calc(100%+8px)] z-50 w-[264px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3.5 shadow-xl"
+                className="fixed right-3 top-[60px] z-50 w-[min(272px,calc(100vw-24px))] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3.5 shadow-xl sm:absolute sm:right-0 sm:top-[calc(100%+8px)] sm:w-[264px]"
               >
                 <div className="mb-2 flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
                   <ShieldCheck className="h-3.5 w-3.5 text-[var(--status-success)]" />
@@ -166,7 +166,7 @@ export function Header() {
               ? 'Archival Cotton (Light) · Shift+Alt+T'
               : 'Drafting Obsidian (Dark) · Shift+Alt+T'
           }
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-transparent text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hairline)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-transparent text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hairline)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] sm:h-8 sm:w-8"
         >
           {uiTheme === 'dark' ? (
             <Sun className="h-[15px] w-[15px]" />

@@ -5,7 +5,7 @@ const BASE_PRINT_RULES = `
     color: #161615;
     box-sizing: border-box;
     word-wrap: break-word;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     hyphens: auto;
   }
 
@@ -30,6 +30,7 @@ const BASE_PRINT_RULES = `
     break-after: avoid;
     page-break-after: avoid;
     color: #111110;
+    text-wrap: balance;
   }
 
   .platen-doc hr {
@@ -78,7 +79,7 @@ const BASE_PRINT_RULES = `
   }
 
   .platen-doc blockquote {
-    margin: 1.1em 0;
+    margin: 1.15em 0;
     padding: 0.65em 1.1em;
     border: 1px solid #E4E2DC;
     border-radius: 3px;
@@ -95,7 +96,7 @@ const BASE_PRINT_RULES = `
 
   .platen-doc .platen-callout {
     margin: 1.15em 0;
-    padding: 0.75em 1em;
+    padding: 0.78em 1.05em;
     border: 1px solid #DFDDD6;
     border-radius: 3px;
     background: #F6F5F2;
@@ -108,10 +109,19 @@ const BASE_PRINT_RULES = `
     font-family: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
     font-size: 0.72em;
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
-    margin-bottom: 0.32em;
+    margin-bottom: 0.34em;
     color: #141413;
+  }
+
+  .platen-doc .platen-callout-tip {
+    background: #F3F8F5;
+    border-color: #CBE0D4;
+  }
+
+  .platen-doc .platen-callout-tip .platen-callout-title {
+    color: #1A6B44;
   }
 
   .platen-doc .platen-callout-warning,
@@ -125,6 +135,11 @@ const BASE_PRINT_RULES = `
     color: #C73510;
   }
 
+  .platen-doc .platen-callout-important {
+    background: #F5F5F4;
+    border-color: #CFCBC2;
+  }
+
   .platen-doc .platen-callout-important .platen-callout-title {
     color: #111110;
   }
@@ -136,7 +151,7 @@ const BASE_PRINT_RULES = `
   .platen-doc table {
     width: 100%;
     border-collapse: collapse;
-    margin: 1.15em 0;
+    margin: 1.2em 0;
     font-size: 0.88em;
     font-variant-numeric: tabular-nums;
     break-inside: avoid;
@@ -148,13 +163,13 @@ const BASE_PRINT_RULES = `
     font-weight: 600;
     color: #141413;
     border-bottom: 1.25px solid #1C1C1A;
-    padding: 0.45em 0.65em;
+    padding: 0.5em 0.65em;
     vertical-align: bottom;
   }
 
   .platen-doc tbody td {
     border-bottom: 1px solid #E6E4DE;
-    padding: 0.45em 0.65em;
+    padding: 0.48em 0.65em;
     vertical-align: top;
     color: #2B2A27;
   }
@@ -177,12 +192,12 @@ const BASE_PRINT_RULES = `
     background: #F7F6F3;
     border: 1px solid #E4E2DC;
     border-radius: 3px;
-    padding: 0.9em 1.05em;
+    padding: 0.95em 1.1em;
     margin: 1.15em 0;
     overflow-x: auto;
     font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
     font-size: 0.8em;
-    line-height: 1.58;
+    line-height: 1.6;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -191,8 +206,9 @@ const BASE_PRINT_RULES = `
     content: attr(data-language);
     position: absolute;
     top: 0.45em;
-    right: 0.7em;
-    font-size: 0.72em;
+    right: 0.72em;
+    font-size: 0.7em;
+    font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: #8A877F;
@@ -203,6 +219,7 @@ const BASE_PRINT_RULES = `
     padding: 0;
     font-size: inherit;
     color: #1F1E1C;
+    white-space: pre;
   }
 
   .platen-doc .katex-display {
@@ -226,8 +243,8 @@ const BASE_PRINT_RULES = `
   }
 
   .platen-doc .platen-mermaid {
-    margin: 1.2em 0;
-    padding: 0.9em;
+    margin: 1.25em 0;
+    padding: 1em;
     border: 1px solid #E4E2DC;
     border-radius: 3px;
     background: #FFFFFF;
@@ -279,43 +296,46 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
       color: #1B1B19;
     }
     .platen-doc h1 {
-      font-size: 2.15em;
+      font-size: 2.2em;
       font-weight: 700;
-      letter-spacing: -0.032em;
-      line-height: 1.12;
-      margin: 0 0 0.55em 0;
-      padding-bottom: 0.35em;
+      letter-spacing: -0.034em;
+      line-height: 1.1;
+      margin: 0 0 0.6em 0;
+      padding-bottom: 0.36em;
       border-bottom: 1.5px solid #141413;
     }
     .platen-doc h2 {
       font-size: 1.24em;
       font-weight: 600;
       letter-spacing: -0.018em;
-      margin: 1.55em 0 0.5em 0;
+      margin: 1.6em 0 0.5em 0;
       padding-bottom: 0.22em;
       border-bottom: 1px solid #E4E2DC;
+    }
+    .platen-doc h1 + h2 {
+      margin-top: 1.1em;
     }
     .platen-doc h3 {
       font-size: 1.02em;
       font-weight: 600;
       letter-spacing: -0.01em;
-      margin: 1.2em 0 0.35em 0;
+      margin: 1.25em 0 0.35em 0;
     }
   `,
   manuscript: `
     .platen-doc {
       font-family: var(--font-newsreader), Georgia, Cambria, serif;
-      font-size: 13.6px;
-      line-height: 1.68;
-      color: #1F1E1B;
+      font-size: 13.8px;
+      line-height: 1.7;
+      color: #22201C;
     }
     .platen-doc h1 {
       font-family: var(--font-instrument-serif), var(--font-newsreader), Georgia, serif;
-      font-size: 2.75em;
+      font-size: 2.85em;
       font-weight: 400;
       letter-spacing: -0.01em;
-      line-height: 1.08;
-      margin: 0 0 0.55em 0;
+      line-height: 1.06;
+      margin: 0 0 0.65em 0;
       text-align: center;
     }
     .platen-doc h2 {
@@ -323,16 +343,21 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
       font-size: 1.38em;
       font-weight: 500;
       font-style: italic;
-      margin: 1.6em 0 0.5em 0;
+      margin: 1.65em 0 0.52em 0;
     }
     .platen-doc h3 {
       font-size: 1.06em;
       font-weight: 600;
       letter-spacing: 0.01em;
-      margin: 1.3em 0 0.35em 0;
+      margin: 1.35em 0 0.35em 0;
     }
     .platen-doc p {
       text-align: justify;
+      margin-bottom: 0.7em;
+    }
+    .platen-doc p + p {
+      text-indent: 1.35em;
+      margin-top: -0.15em;
     }
     .platen-doc blockquote {
       background: transparent;
@@ -340,14 +365,25 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
       border-top: 1px solid #DFDDD6;
       border-bottom: 1px solid #DFDDD6;
       border-radius: 0;
-      padding: 0.9em 1.6em;
+      padding: 0.95em 1.75em;
       text-align: center;
       color: #46433D;
     }
+    .platen-doc blockquote p {
+      text-align: center;
+      text-indent: 0 !important;
+    }
     .platen-doc hr {
-      width: 32%;
-      margin: 1.8em auto;
-      border-top-color: #C9C6BC;
+      border: 0;
+      text-align: center;
+      margin: 1.85em auto;
+      height: 1.2em;
+    }
+    .platen-doc hr::before {
+      content: "·  ·  ·";
+      letter-spacing: 0.28em;
+      color: #9A968D;
+      font-size: 0.95em;
     }
   `,
   academic: `
@@ -359,25 +395,39 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
       counter-reset: platen-h2 platen-h3;
     }
     .platen-doc h1 {
-      font-size: 1.9em;
+      font-size: 1.92em;
       font-weight: 600;
       text-align: center;
       letter-spacing: -0.01em;
       line-height: 1.2;
-      margin: 0 0 0.65em 0;
-      padding-bottom: 0.4em;
+      margin: 0 0 0.7em 0;
+      padding-bottom: 0.42em;
       border-bottom: 1px solid #151514;
     }
     .platen-doc h2 {
       font-size: 1.18em;
       font-weight: 600;
-      margin: 1.45em 0 0.45em 0;
+      margin: 1.5em 0 0.45em 0;
+      counter-increment: platen-h2;
+      counter-reset: platen-h3;
+    }
+    .platen-doc h2::before {
+      content: counter(platen-h2) ".  ";
+      font-variant-numeric: tabular-nums;
+      color: #5C5952;
     }
     .platen-doc h3 {
       font-size: 1.02em;
       font-weight: 600;
       font-style: italic;
       margin: 1.15em 0 0.35em 0;
+      counter-increment: platen-h3;
+    }
+    .platen-doc h3::before {
+      content: counter(platen-h2) "." counter(platen-h3) "  ";
+      font-style: normal;
+      font-variant-numeric: tabular-nums;
+      color: #6B6860;
     }
     .platen-doc p {
       text-align: justify;
@@ -401,11 +451,11 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
     }
     .platen-doc h1 {
       font-family: var(--font-geist-mono), ui-monospace, monospace;
-      font-size: 1.65em;
+      font-size: 1.62em;
       font-weight: 600;
       letter-spacing: -0.03em;
-      margin: 0 0 0.6em 0;
-      padding: 0.45em 0.65em;
+      margin: 0 0 0.65em 0;
+      padding: 0.48em 0.7em;
       background: #F4F3EF;
       border: 1px solid #DEDCD5;
       border-radius: 3px;
@@ -415,8 +465,8 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
       font-size: 1.16em;
       font-weight: 600;
       letter-spacing: -0.015em;
-      margin: 1.5em 0 0.45em 0;
-      padding-bottom: 0.2em;
+      margin: 1.55em 0 0.45em 0;
+      padding-bottom: 0.22em;
       border-bottom: 1px dashed #CBC8C0;
     }
     .platen-doc h3 {
@@ -428,16 +478,16 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
     .platen-doc pre {
       background: #F5F4F0;
       border: 1px solid #D5D3CB;
-      padding-top: 1.8em;
+      padding-top: 2.05em;
     }
     .platen-doc pre[data-language]::before {
       top: 0;
       left: 0;
       right: 0;
-      padding: 0.25em 0.8em;
-      background: #ECEAE4;
+      padding: 0.28em 0.85em;
+      background: #EAE8E1;
       border-bottom: 1px solid #D5D3CB;
-      color: #4F4D47;
+      color: #4A4842;
     }
   `,
   cv: `
@@ -448,27 +498,27 @@ const THEME_STYLES: Record<TypesetThemeId, string> = {
       color: #1A1A19;
     }
     .platen-doc h1 {
-      font-size: 2.15em;
+      font-size: 2.2em;
       font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.08;
-      margin: 0 0 0.18em 0;
+      letter-spacing: -0.032em;
+      line-height: 1.06;
+      margin: 0 0 0.2em 0;
     }
     .platen-doc h1 + p {
       font-family: var(--font-geist-mono), ui-monospace, monospace;
-      font-size: 0.92em;
+      font-size: 0.9em;
       color: #5E5C56;
-      margin-bottom: 0.7em;
+      margin-bottom: 0.72em;
     }
     .platen-doc hr {
-      margin: 0.65em 0 0.9em 0;
+      margin: 0.65em 0 0.92em 0;
       border-top-color: #161615;
     }
     .platen-doc h2 {
-      font-size: 0.88em;
+      font-size: 0.86em;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.085em;
       color: #161615;
       margin: 1.15em 0 0.45em 0;
       padding-bottom: 0.2em;

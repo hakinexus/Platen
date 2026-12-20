@@ -24,6 +24,7 @@ interface BatchQueueProps {
   onDownloadOne: (item: QueueItem) => void;
   onRemove: (id: string) => void;
   onAddMore: () => void;
+  onClearAll?: () => void;
 }
 
 export function BatchQueue({
@@ -33,21 +34,33 @@ export function BatchQueue({
   onDownloadOne,
   onRemove,
   onAddMore,
+  onClearAll,
 }: BatchQueueProps) {
   return (
-    <div className="mt-6 w-full max-w-[660px] mx-auto">
+    <div className="mx-auto mt-6 w-full max-w-[660px]">
       <div className="mb-2 flex items-center justify-between px-0.5">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+        <span className="text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
           Queue ({items.length})
         </span>
-        <button
-          type="button"
-          onClick={onAddMore}
-          className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Add PDF</span>
-        </button>
+        <div className="flex items-center gap-3">
+          {onClearAll && items.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              className="text-[12px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              Clear
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onAddMore}
+            className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add PDF</span>
+          </button>
+        </div>
       </div>
 
       <ul className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">

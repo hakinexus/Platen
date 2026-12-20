@@ -5,6 +5,7 @@ import {
   resolveOptimalOutput,
   type CompressionSettings,
 } from './guard';
+import { loadPdfJs } from './pdfjs-loader';
 
 export interface CompressionResult {
   bytes: Uint8Array;
@@ -29,6 +30,64 @@ function getFilterNames(dict: PDFRawStream['dict']): string[] {
     .filter(Boolean);
 }
 
+function hasUnsafePredictor(dict: PDFRawStream['dict']): boolean {
+  const decodeParms = dict.get(PDFName.of('DecodeParms'));
+  if (!decodeParms) return false;
+  const text = decodeParms.toString();
+  const match = text.match(/\/Predictor\s+(\d+)/);
+  if (!match) return false;
+  const predictor = Number(match[1]);
+  // Predictor 1 means no prediction (safe); >= 2 uses TIFF/PNG row filters
+  return Number.isFinite(predictor) && predictor > 1;
+}
+
+function computeTargetDimensions(
+  width: number,
+  height: number,
+  targetDpi: number
+): { width: number; height: number } {
+  const dpiScale = Math.min(1, targetDpi / 220);
+  const isSmallIcon = width <= 280 && height <= 280;
+  let scale = isSmallIcon ? 1 : Math.max(0.22, dpiScale);
+
+  // Guard extreme camera/scan dimensions at lower DPI targets
+  const maxLongEdge =
+    targetDpi <= 90 ? 1100 : targetDpi <= 160 ? 1850 : 2800;
+  const longEdge = Math.max(width, height) * scale;
+  if (!isSmallIcon && longEdge > maxLongEdge) {
+    scale = maxLongEdge / Math.max(width, height);
+  }
+
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+function applyGrayscalePixels(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+    d[i] = lum;
+    d[i + 1] = lum;
+    d[i + 2] = lum;
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+async function encodeCanvasJpeg(
+  canvas: HTMLCanvasElement,
+  quality: number
+): Promise<Uint8Array | null> {
+  const safeQuality = Math.min(0.95, Math.max(0.32, quality));
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(resolve, 'image/jpeg', safeQuality);
+  });
+  if (!blob) return null;
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 async function recompressJpegBytes(
   rawBytes: Uint8Array,
   width: number,
@@ -43,18 +102,15 @@ async function recompressJpegBytes(
     const blob = new Blob([new Uint8Array(rawBytes)], { type: 'image/jpeg' });
     const bitmap = await createImageBitmap(blob);
 
-    // Estimate downscale factor from target DPI relative to typical 240-300 DPI print images
-    const dpiScale = Math.min(1, settings.targetDpi / 220);
-    // Keep very small icons/logos untouched in dimensions
-    const shouldDownscale = width > 320 || height > 320;
-    const scale = shouldDownscale ? Math.max(0.22, dpiScale) : 1;
-
-    const targetW = Math.max(1, Math.round(bitmap.width * scale));
-    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+    const target = computeTargetDimensions(
+      bitmap.width || width,
+      bitmap.height || height,
+      settings.targetDpi
+    );
 
     const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
+    canvas.width = target.width;
+    canvas.height = target.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       bitmap.close();
@@ -62,60 +118,46 @@ async function recompressJpegBytes(
     }
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, targetW, targetH);
-    if (settings.grayscale) {
-      ctx.filter = 'grayscale(100%)';
-    }
+    ctx.fillRect(0, 0, target.width, target.height);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    ctx.drawImage(bitmap, 0, 0, target.width, target.height);
     bitmap.close();
 
-    // Ensure grayscale works even if browser ignores ctx.filter
     if (settings.grayscale) {
-      const imgData = ctx.getImageData(0, 0, targetW, targetH);
-      const data = imgData.data;
-      for (let i = 0; i < data.length; i += 4) {
-        const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-        data[i] = lum;
-        data[i + 1] = lum;
-        data[i + 2] = lum;
-      }
-      ctx.putImageData(imgData, 0, 0);
+      applyGrayscalePixels(ctx, target.width, target.height);
     }
 
-    const outBlob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(resolve, 'image/jpeg', Math.min(0.95, Math.max(0.32, settings.imageQuality)));
-    });
-    if (!outBlob) return null;
-
-    const buffer = await outBlob.arrayBuffer();
-    const outBytes = new Uint8Array(buffer);
-    if (outBytes.byteLength >= rawBytes.byteLength) {
+    const outBytes = await encodeCanvasJpeg(canvas, settings.imageQuality);
+    if (!outBytes || outBytes.byteLength >= rawBytes.byteLength) {
       return null;
     }
 
-    return { bytes: outBytes, width: targetW, height: targetH };
+    return { bytes: outBytes, width: target.width, height: target.height };
   } catch {
     return null;
   }
 }
 
-async function recompressUncompressedFlateImage(
-  pdfDoc: PDFDocument,
+async function recompressFlateImage(
   stream: PDFRawStream,
   width: number,
   height: number,
   settings: CompressionSettings
 ): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
   try {
+    // Skip streams with PNG/TIFF row predictors to prevent garbled pixel data
+    if (hasUnsafePredictor(stream.dict)) return null;
+
     const colorSpace = stream.dict.get(PDFName.of('ColorSpace'))?.toString() || '';
     const bitsPerComponent = stream.dict.get(PDFName.of('BitsPerComponent'));
     const bpc = bitsPerComponent instanceof PDFNumber ? bitsPerComponent.asNumber() : 8;
     if (bpc !== 8) return null;
-    if (!colorSpace.includes('RGB')) return null;
 
-    // Decompress FlateDecode using browser DecompressionStream if available
+    const isRgb = colorSpace.includes('DeviceRGB');
+    const isGray = colorSpace.includes('DeviceGray');
+    if (!isRgb && !isGray) return null;
+
     if (typeof DecompressionStream === 'undefined') return null;
     const ds = new DecompressionStream('deflate');
     const writer = ds.writable.getWriter();
@@ -123,19 +165,27 @@ async function recompressUncompressedFlateImage(
     await writer.close();
     const decompressed = new Uint8Array(await new Response(ds.readable).arrayBuffer());
 
-    const expectedLen = width * height * 3;
+    const channels = isRgb ? 3 : 1;
+    const expectedLen = width * height * channels;
     if (decompressed.byteLength < expectedLen) return null;
 
     const rgba = new Uint8ClampedArray(width * height * 4);
-    for (let p = 0, s = 0; p < width * height; p++, s += 3) {
-      let r = decompressed[s];
-      let g = decompressed[s + 1];
-      let b = decompressed[s + 2];
-      if (settings.grayscale) {
-        const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-        r = lum;
-        g = lum;
-        b = lum;
+    for (let p = 0, s = 0; p < width * height; p++, s += channels) {
+      let r: number;
+      let g: number;
+      let b: number;
+      if (isRgb) {
+        r = decompressed[s];
+        g = decompressed[s + 1];
+        b = decompressed[s + 2];
+        if (settings.grayscale) {
+          const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+          r = lum;
+          g = lum;
+          b = lum;
+        }
+      } else {
+        r = g = b = decompressed[s];
       }
       const o = p * 4;
       rgba[o] = r;
@@ -151,30 +201,20 @@ async function recompressUncompressedFlateImage(
     if (!sCtx) return null;
     sCtx.putImageData(new ImageData(rgba, width, height), 0, 0);
 
-    const dpiScale = Math.min(1, settings.targetDpi / 220);
-    const scale = width > 320 || height > 320 ? Math.max(0.22, dpiScale) : 1;
-    const targetW = Math.max(1, Math.round(width * scale));
-    const targetH = Math.max(1, Math.round(height * scale));
-
+    const target = computeTargetDimensions(width, height, settings.targetDpi);
     const dstCanvas = document.createElement('canvas');
-    dstCanvas.width = targetW;
-    dstCanvas.height = targetH;
+    dstCanvas.width = target.width;
+    dstCanvas.height = target.height;
     const dCtx = dstCanvas.getContext('2d');
     if (!dCtx) return null;
     dCtx.imageSmoothingEnabled = true;
     dCtx.imageSmoothingQuality = 'high';
-    dCtx.drawImage(srcCanvas, 0, 0, targetW, targetH);
+    dCtx.drawImage(srcCanvas, 0, 0, target.width, target.height);
 
-    const outBlob = await new Promise<Blob | null>((resolve) => {
-      dstCanvas.toBlob(resolve, 'image/jpeg', Math.min(0.95, Math.max(0.32, settings.imageQuality)));
-    });
-    if (!outBlob) return null;
-    const outBytes = new Uint8Array(await outBlob.arrayBuffer());
-    if (outBytes.byteLength >= stream.contents.byteLength) return null;
+    const outBytes = await encodeCanvasJpeg(dstCanvas, settings.imageQuality);
+    if (!outBytes || outBytes.byteLength >= stream.contents.byteLength) return null;
 
-    // Ensure ref is safe
-    void pdfDoc;
-    return { bytes: outBytes, width: targetW, height: targetH };
+    return { bytes: outBytes, width: target.width, height: target.height };
   } catch {
     return null;
   }
@@ -185,9 +225,7 @@ async function compressPdfRasterFallback(
   settings: CompressionSettings,
   onProgress?: (pct: number) => void
 ): Promise<{ bytes: Uint8Array; pageCount: number }> {
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-
+  const pdfjs = await loadPdfJs();
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(originalBytes) });
   const srcDoc = await loadingTask.promise;
   const pageCount = srcDoc.numPages;
@@ -206,51 +244,43 @@ async function compressPdfRasterFallback(
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
 
-  for (let i = 1; i <= pageCount; i++) {
-    const page = await srcDoc.getPage(i);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const renderViewport = page.getViewport({ scale });
+  try {
+    for (let i = 1; i <= pageCount; i++) {
+      const page = await srcDoc.getPage(i);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const renderViewport = page.getViewport({ scale });
 
-    canvas.width = Math.max(1, Math.round(renderViewport.width));
-    canvas.height = Math.max(1, Math.round(renderViewport.height));
+      canvas.width = Math.max(1, Math.round(renderViewport.width));
+      canvas.height = Math.max(1, Math.round(renderViewport.height));
 
-    if (ctx) {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport: renderViewport, canvas }).promise;
+      if (ctx) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport: renderViewport, canvas }).promise;
 
-      if (settings.grayscale) {
-        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const d = imgData.data;
-        for (let p = 0; p < d.length; p += 4) {
-          const lum = Math.round(0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]);
-          d[p] = lum;
-          d[p + 1] = lum;
-          d[p + 2] = lum;
+        if (settings.grayscale) {
+          applyGrayscalePixels(ctx, canvas.width, canvas.height);
         }
-        ctx.putImageData(imgData, 0, 0);
+
+        const jpgBytes = await encodeCanvasJpeg(canvas, settings.imageQuality);
+        if (jpgBytes) {
+          const embedded = await outDoc.embedJpg(jpgBytes);
+          const outPage = outDoc.addPage([baseViewport.width, baseViewport.height]);
+          outPage.drawImage(embedded, {
+            x: 0,
+            y: 0,
+            width: baseViewport.width,
+            height: baseViewport.height,
+          });
+        }
       }
 
-      const jpgBlob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob(resolve, 'image/jpeg', Math.min(0.95, Math.max(0.32, settings.imageQuality)));
-      });
-      if (jpgBlob) {
-        const jpgBytes = new Uint8Array(await jpgBlob.arrayBuffer());
-        const embedded = await outDoc.embedJpg(jpgBytes);
-        const outPage = outDoc.addPage([baseViewport.width, baseViewport.height]);
-        outPage.drawImage(embedded, {
-          x: 0,
-          y: 0,
-          width: baseViewport.width,
-          height: baseViewport.height,
-        });
-      }
+      onProgress?.(Math.round((i / pageCount) * 85) + 10);
     }
-
-    onProgress?.(Math.round((i / pageCount) * 85) + 10);
+  } finally {
+    await srcDoc.destroy();
   }
 
-  await srcDoc.destroy();
   const saved = await outDoc.save({ useObjectStreams: true });
   return { bytes: saved, pageCount };
 }
@@ -262,7 +292,6 @@ export async function compressPdfFile(
 ): Promise<CompressionResult> {
   onProgress?.(8);
 
-  // Explicit opt-out of vector preservation (e.g. scanned PDFs): rasterize pages cleanly
   if (!settings.preserveVectorText && settings.profile !== 'lossless') {
     const { bytes, pageCount } = await compressPdfRasterFallback(
       originalBytes,
@@ -284,11 +313,16 @@ export async function compressPdfFile(
     };
   }
 
-  // Vector-preserving compression: strip metadata + downsample embedded images in-place + object streams
-  const pdfDoc = await PDFDocument.load(originalBytes, {
-    ignoreEncryption: true,
-    updateMetadata: false,
-  });
+  let pdfDoc: PDFDocument;
+  try {
+    pdfDoc = await PDFDocument.load(originalBytes, {
+      ignoreEncryption: true,
+      updateMetadata: false,
+    });
+  } catch {
+    throw new Error('This file is password-protected or not a valid PDF.');
+  }
+
   const pageCount = pdfDoc.getPageCount();
   onProgress?.(22);
 
@@ -312,7 +346,6 @@ export async function compressPdfFile(
       if (!(obj instanceof PDFRawStream)) continue;
       const subtype = obj.dict.get(PDFName.of('Subtype'));
       if (subtype?.toString() !== '/Image') continue;
-      // Skip soft masks or alpha stencils to keep transparency crisp
       const isMask = obj.dict.get(PDFName.of('ImageMask'));
       if (isMask?.toString() === 'true') continue;
       const hasSmask = obj.dict.get(PDFName.of('SMask'));
@@ -334,13 +367,7 @@ export async function compressPdfFile(
         if (filters.length === 1 && filters[0] === '/DCTDecode') {
           replacement = await recompressJpegBytes(stream.contents, width, height, settings);
         } else if (filters.length === 1 && filters[0] === '/FlateDecode') {
-          replacement = await recompressUncompressedFlateImage(
-            pdfDoc,
-            stream,
-            width,
-            height,
-            settings
-          );
+          replacement = await recompressFlateImage(stream, width, height, settings);
         }
 
         if (replacement) {

@@ -105,6 +105,16 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Hide scrollbars cleanly for horizontal single-row mobile control docks */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Quiet custom scrollbars for drafting panes */
 .platen-scroll::-webkit-scrollbar {
   width: 8px;

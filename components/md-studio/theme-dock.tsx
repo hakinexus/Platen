@@ -67,12 +67,12 @@ export function ThemeDock({
   return (
     <div
       ref={dockRef}
-      className="relative z-30 flex min-h-[56px] w-full shrink-0 items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 sm:px-5 sm:py-0"
+      className="relative z-30 flex h-[56px] w-full shrink-0 items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-5"
     >
-      {/* Left controls: Theme, Paper Size, Margins, Header/Footer */}
-      <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
+      {/* Left controls: strictly single-row scrollable on narrow phones */}
+      <div className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto sm:gap-3 sm:overflow-visible">
         {/* Theme Selector */}
-        <div className="relative flex items-center gap-2">
+        <div className="relative flex shrink-0 items-center gap-2">
           <span className="hidden text-[12px] text-[var(--text-muted)] md:inline">
             Theme
           </span>
@@ -81,7 +81,7 @@ export function ThemeDock({
             onClick={() => setOpenMenu((m) => (m === 'theme' ? null : 'theme'))}
             aria-expanded={openMenu === 'theme'}
             aria-label={`Typeset theme: ${activeTheme.label}`}
-            className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] sm:gap-2 sm:text-[12.5px]"
           >
             <span>{activeTheme.label}</span>
             <ChevronUp className="h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -96,7 +96,7 @@ export function ThemeDock({
                 transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                 role="menu"
                 aria-label="Choose typeset theme"
-                className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[264px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl"
+                className="fixed bottom-[64px] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[264px]"
               >
                 {TYPESET_THEMES.map((item) => {
                   const selected = item.id === theme;
@@ -137,14 +137,14 @@ export function ThemeDock({
 
         <span
           aria-hidden="true"
-          className="hidden h-4 w-[1px] bg-[var(--border-hairline)] sm:inline-block"
+          className="hidden h-4 w-[1px] shrink-0 bg-[var(--border-hairline)] sm:inline-block"
         />
 
         {/* Paper Size Segmented Switch */}
         <div
           role="group"
           aria-label="Paper size"
-          className="flex items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-[2px]"
+          className="flex shrink-0 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-[2px]"
         >
           {(['a4', 'letter'] as PaperSizeId[]).map((size) => {
             const active = paperSize === size;
@@ -154,9 +154,9 @@ export function ThemeDock({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onPaperSizeChange(size)}
-                className={`h-[26px] shrink-0 whitespace-nowrap rounded-[4px] px-2.5 text-[12px] font-medium transition-colors ${
+                className={`h-[26px] shrink-0 whitespace-nowrap rounded-[4px] px-2 text-[11.5px] font-medium transition-colors sm:px-2.5 sm:text-[12px] ${
                   active
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-hairline)]'
+                    ? 'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -168,11 +168,11 @@ export function ThemeDock({
 
         <span
           aria-hidden="true"
-          className="hidden h-4 w-[1px] bg-[var(--border-hairline)] md:inline-block"
+          className="hidden h-4 w-[1px] shrink-0 bg-[var(--border-hairline)] md:inline-block"
         />
 
         {/* Margins Selector */}
-        <div className="relative flex items-center gap-2">
+        <div className="relative flex shrink-0 items-center gap-2">
           <span className="hidden text-[12px] text-[var(--text-muted)] lg:inline">
             Margins
           </span>
@@ -181,7 +181,7 @@ export function ThemeDock({
             onClick={() => setOpenMenu((m) => (m === 'margin' ? null : 'margin'))}
             aria-expanded={openMenu === 'margin'}
             aria-label={`Margins: ${activeMargin.label}`}
-            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+            className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] sm:gap-1.5 sm:px-2.5 sm:text-[12.5px]"
           >
             <span>{activeMargin.label}</span>
             <ChevronUp className="h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -196,7 +196,7 @@ export function ThemeDock({
                 transition={{ duration: 0.14 }}
                 role="menu"
                 aria-label="Choose page margins"
-                className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[196px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl"
+                className="fixed bottom-[64px] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[196px]"
               >
                 {MARGIN_LIST.map((mId) => {
                   const preset = MARGIN_PRESETS[mId];
@@ -228,7 +228,7 @@ export function ThemeDock({
         </div>
 
         {/* Header & Footer Popover */}
-        <div className="relative">
+        <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setOpenMenu((m) => (m === 'hf' ? null : 'hf'))}
@@ -253,12 +253,12 @@ export function ThemeDock({
                 transition={{ duration: 0.14 }}
                 role="dialog"
                 aria-label="Header and footer options"
-                className="absolute bottom-[calc(100%+8px)] right-0 z-50 w-[228px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-2xl sm:left-0 sm:right-auto"
+                className="fixed bottom-[64px] left-3 right-3 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3.5 shadow-2xl sm:absolute sm:bottom-[calc(100%+8px)] sm:left-0 sm:right-auto sm:w-[228px] sm:p-3"
               >
                 <div className="mb-2.5 text-[11.5px] font-medium text-[var(--text-muted)]">
                   Page chrome
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <label className="flex cursor-pointer items-center justify-between text-[12.5px] text-[var(--text-primary)]">
                     <span>Page numbers</span>
                     <input
@@ -267,7 +267,7 @@ export function ThemeDock({
                       onChange={(e) =>
                         onHeaderFooterChange({ showPageNumbers: e.target.checked })
                       }
-                      className="h-3.5 w-3.5 accent-[var(--accent-vermilion)]"
+                      className="h-4 w-4 accent-[var(--accent-vermilion)]"
                     />
                   </label>
                   <label className="flex cursor-pointer items-center justify-between text-[12.5px] text-[var(--text-primary)]">
@@ -278,7 +278,7 @@ export function ThemeDock({
                       onChange={(e) =>
                         onHeaderFooterChange({ showRunningHeader: e.target.checked })
                       }
-                      className="h-3.5 w-3.5 accent-[var(--accent-vermilion)]"
+                      className="h-4 w-4 accent-[var(--accent-vermilion)]"
                     />
                   </label>
                   <label className="flex cursor-pointer items-center justify-between text-[12.5px] text-[var(--text-primary)]">
@@ -289,7 +289,7 @@ export function ThemeDock({
                       onChange={(e) =>
                         onHeaderFooterChange({ showExportDate: e.target.checked })
                       }
-                      className="h-3.5 w-3.5 accent-[var(--accent-vermilion)]"
+                      className="h-4 w-4 accent-[var(--accent-vermilion)]"
                     />
                   </label>
                 </div>
@@ -304,10 +304,13 @@ export function ThemeDock({
         type="button"
         onClick={onExport}
         disabled={exporting}
-        className="flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-[6px] bg-[var(--text-primary)] px-3.5 text-[12.5px] font-semibold text-[var(--bg-canvas)] transition-opacity hover:opacity-90 disabled:opacity-60 sm:px-4"
+        className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] bg-[var(--text-primary)] px-3 text-[12px] font-semibold text-[var(--bg-canvas)] transition-opacity hover:opacity-90 disabled:opacity-60 sm:gap-2 sm:px-4 sm:text-[12.5px]"
       >
         <Printer className="h-3.5 w-3.5" />
-        <span>{exporting ? 'Preparing…' : 'Export PDF'}</span>
+        <span className="hidden sm:inline">
+          {exporting ? 'Preparing…' : 'Export PDF'}
+        </span>
+        <span className="sm:hidden">{exporting ? '…' : 'Export'}</span>
         <kbd className="hidden rounded-[3px] border border-current/20 px-1 py-0.5 font-mono text-[10px] leading-none opacity-75 sm:inline">
           ⌘E
         </kbd>

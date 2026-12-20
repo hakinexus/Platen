@@ -13,10 +13,11 @@ import {
   BookOpen,
   Keyboard,
   Columns2,
+  Copy,
 } from 'lucide-react';
 import { usePlatenStore } from '@/store/use-platen-store';
 import { SAMPLE_DOCUMENTS } from '@/lib/markdown/sample';
-import { TYPESET_THEMES } from '@/lib/pdf/themes/types';
+import { MARGIN_PRESETS, TYPESET_THEMES, type MarginPresetId } from '@/lib/pdf/themes/types';
 
 export function CommandMenu() {
   const router = useRouter();
@@ -29,6 +30,8 @@ export function CommandMenu() {
   const setTypesetTheme = usePlatenStore((s) => s.setTypesetTheme);
   const paperSize = usePlatenStore((s) => s.paperSize);
   const setPaperSize = usePlatenStore((s) => s.setPaperSize);
+  const setMarginPreset = usePlatenStore((s) => s.setMarginPreset);
+  const setZoom = usePlatenStore((s) => s.setZoom);
   const setMarkdown = usePlatenStore((s) => s.setMarkdown);
   const setFilename = usePlatenStore((s) => s.setFilename);
   const togglePreviewOnly = usePlatenStore((s) => s.togglePreviewOnly);
@@ -61,7 +64,7 @@ export function CommandMenu() {
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+      if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.code === 'Backslash')) {
         e.preventDefault();
         togglePreviewOnly();
         return;
@@ -96,14 +99,14 @@ export function CommandMenu() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[11vh] backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
       <div className="w-full max-w-[540px]" role="dialog" aria-label="Command palette">
         <Command label="Platen command menu" loop>
-          <Command.Input autoFocus placeholder="Search commands, themes, or samples..." />
+          <Command.Input autoFocus placeholder="Search commands, themes, margins, or samples..." />
           <Command.List className="platen-scroll">
             <Command.Empty>No matching commands.</Command.Empty>
 
@@ -161,6 +164,19 @@ export function CommandMenu() {
                     <span className="platen-kbd">⌘E</span>
                   </Command.Item>
                   <Command.Item
+                    value="copy compiled html clipboard"
+                    onSelect={() =>
+                      runAction(() =>
+                        window.dispatchEvent(new CustomEvent('platen:copy-html'))
+                      )
+                    }
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Copy className="h-4 w-4 text-[var(--text-secondary)]" />
+                      <span>Copy compiled HTML</span>
+                    </span>
+                  </Command.Item>
+                  <Command.Item
                     value="toggle focus preview split pane"
                     onSelect={() => runAction(() => togglePreviewOnly())}
                   >
@@ -196,6 +212,43 @@ export function CommandMenu() {
               ))}
             </Command.Group>
 
+            <Command.Group heading="Page Geometry">
+              <Command.Item
+                value="toggle paper size a4 letter"
+                onSelect={() =>
+                  runAction(() => setPaperSize(paperSize === 'a4' ? 'letter' : 'a4'))
+                }
+              >
+                <span>
+                  Switch paper size to {paperSize === 'a4' ? 'US Letter' : 'A4'}
+                </span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  {paperSize.toUpperCase()}
+                </span>
+              </Command.Item>
+              {(['tight', 'normal', 'generous'] as MarginPresetId[]).map((mId) => (
+                <Command.Item
+                  key={mId}
+                  value={`margin ${MARGIN_PRESETS[mId].label}`}
+                  onSelect={() => runAction(() => setMarginPreset(mId))}
+                >
+                  <span>Margins: {MARGIN_PRESETS[mId].label}</span>
+                  <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {MARGIN_PRESETS[mId].leftMm} mm
+                  </span>
+                </Command.Item>
+              ))}
+              {(['fit', '75', '100', '125'] as const).map((z) => (
+                <Command.Item
+                  key={z}
+                  value={`zoom preview ${z}`}
+                  onSelect={() => runAction(() => setZoom(z))}
+                >
+                  <span>Preview zoom: {z === 'fit' ? 'Fit sheet' : `${z}%`}</span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+
             <Command.Group heading="Sample Documents">
               {SAMPLE_DOCUMENTS.map((doc) => (
                 <Command.Item
@@ -219,19 +272,6 @@ export function CommandMenu() {
             </Command.Group>
 
             <Command.Group heading="Preferences">
-              <Command.Item
-                value="toggle paper size a4 letter"
-                onSelect={() =>
-                  runAction(() => setPaperSize(paperSize === 'a4' ? 'letter' : 'a4'))
-                }
-              >
-                <span>
-                  Switch paper size to {paperSize === 'a4' ? 'US Letter' : 'A4'}
-                </span>
-                <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                  {paperSize.toUpperCase()}
-                </span>
-              </Command.Item>
               <Command.Item
                 value="toggle dark light appearance obsidian cotton"
                 onSelect={() => runAction(() => toggleUiTheme())}
@@ -263,6 +303,12 @@ export function CommandMenu() {
               </Command.Item>
             </Command.Group>
           </Command.List>
+
+          {/* Quiet keyboard navigation footer */}
+          <div className="flex items-center justify-between border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+            <span>↑↓ navigate · ↵ select</span>
+            <span>esc close</span>
+          </div>
         </Command>
       </div>
     </div>
